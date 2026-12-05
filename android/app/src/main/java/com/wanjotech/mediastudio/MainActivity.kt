@@ -108,9 +108,9 @@ fun WanjotechApp(state: VcamState) {
         Scaffold(containerColor = Bg) { pad ->
             Box(Modifier.fillMaxSize().padding(pad)) {
                 if (browsing) {
-                    BrowserScreen(state, onExit = { state.setEnabled(false); browsing = false })
+                    BrowserScreen(state, onExit = { state.turnCamera(false); browsing = false })
                 } else {
-                    StudioScreen(state, onStart = { state.setEnabled(true); browsing = true })
+                    StudioScreen(state, onStart = { state.turnCamera(true); browsing = true })
                 }
             }
         }
@@ -224,9 +224,9 @@ fun StudioScreen(state: VcamState, onStart: () -> Unit) {
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = state.mirror, onClick = { state.setMirror(!state.mirror) }, label = { Text("Mirror") })
-            FilterChip(selected = !state.fitCover, onClick = { state.setFitCover(!state.fitCover) }, label = { Text("Whole image") })
-            FilterChip(selected = state.loop, onClick = { state.setLoop(!state.loop) }, label = { Text("Loop videos") })
+            FilterChip(selected = state.mirror, onClick = { state.changeMirror(!state.mirror) }, label = { Text("Mirror") })
+            FilterChip(selected = !state.fitCover, onClick = { state.changeFit(!state.fitCover) }, label = { Text("Whole image") })
+            FilterChip(selected = state.loop, onClick = { state.changeLoop(!state.loop) }, label = { Text("Loop videos") })
         }
 
         Button(
@@ -372,7 +372,7 @@ fun BrowserScreen(state: VcamState, onExit: () -> Unit) {
                 IconButton(onClick = { state.step(1) }, enabled = state.items.size > 1) {
                     Icon(Icons.Default.SkipNext, "Next", tint = Color.White)
                 }
-                IconButton(onClick = { state.setEnabled(!state.enabled); web.reload() }) {
+                IconButton(onClick = { state.turnCamera(!state.enabled); web.reload() }) {
                     Icon(if (state.enabled) Icons.Default.Stop else Icons.Default.PlayArrow,
                         if (state.enabled) "Stop camera" else "Start camera", tint = Color.White)
                 }

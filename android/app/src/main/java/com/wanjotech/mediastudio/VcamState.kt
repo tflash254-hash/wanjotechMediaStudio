@@ -82,10 +82,10 @@ class VcamState(context: Context) {
         changed()
     }
 
-    fun setEnabled(v: Boolean) { enabled = v; publish() }
-    fun setMirror(v: Boolean) { mirror = v; changed() }
-    fun setFitCover(v: Boolean) { fitCover = v; changed() }
-    fun setLoop(v: Boolean) { loop = v; changed() }
+    fun turnCamera(v: Boolean) { enabled = v; publish() }
+    fun changeMirror(v: Boolean) { mirror = v; changed() }
+    fun changeFit(v: Boolean) { fitCover = v; changed() }
+    fun changeLoop(v: Boolean) { loop = v; changed() }
 
     private fun changed() { save(); publish() }
 
