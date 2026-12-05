@@ -1,0 +1,6 @@
+PyQt6>=6.6
+opencv-python-headless>=4.9
+pyvirtualcam>=0.11
+numpy>=1.26
+Pillow>=10.0
+pyinstaller>=6.3
