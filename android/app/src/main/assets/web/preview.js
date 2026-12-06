@@ -13,6 +13,24 @@
   const clampN = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   let opts = { mirror: false, fit: 'cover', frame: 0 };
   let adj = null, raf = 0, writeTimer = 0, token = 0;
+  // Keep the selected local preview across Activity/WebView pause and resume.
+  let lastItem = null;
+  const PREVIEW_KEY = 'watec.preview.lastItem.v1';
+  function rememberItem(item) {
+    lastItem = item || null;
+    try {
+      if (item) sessionStorage.setItem(PREVIEW_KEY, JSON.stringify(item));
+      else sessionStorage.removeItem(PREVIEW_KEY);
+    } catch (_) { /* storage may be unavailable */ }
+  }
+  function recalledItem() {
+    if (lastItem) return lastItem;
+    try {
+      const raw = sessionStorage.getItem(PREVIEW_KEY);
+      if (raw) lastItem = JSON.parse(raw);
+    } catch (_) { /* ignore invalid or unavailable storage */ }
+    return lastItem;
+  }
 
   function stop() { cancelAnimationFrame(raf); if (adj && adj.media && adj.media.pause) adj.media.pause(); adj = null; }
 
@@ -65,6 +83,7 @@
   }
 
   function show(item) {
+    rememberItem(item);
     const t = ++token;
     stop();
     if (!item) { screen.querySelector('#empty').style.display = 'flex'; ctx.clearRect(0, 0, cv.width, cv.height); sync(); return; }
@@ -80,9 +99,11 @@
       relayout(); draw(); sync();
     };
     if (isVideo) {
-      media.muted = true; media.loop = true; media.playsInline = true;
-      media.onloadeddata = () => { media.play().catch(() => {}); start(); };
-    } else media.onload = start;
+      media.muted = true; media.loop = true; media.playsInline = true; media.preload = 'auto';
+      media.onloadeddata = () => { start(); media.play().catch(() => {}); };
+      media.oncanplay = () => { if (t === token && !a.sw) start(); };
+      media.onerror = () => { if (t === token) { a.sw = 0; a.sh = 0; sync(); } };
+    } else { media.onload = start; media.onerror = () => { if (t === token) sync(); }; }
     media.src = item.url;
     sync();
   }
@@ -192,5 +213,32 @@
   // Redraw whenever the picture area changes size (the floating box is created hidden and resized later).
   if (window.ResizeObserver) new ResizeObserver(() => { if (adj) redraw(); }).observe(screen);
   window.addEventListener('resize', () => { if (adj) redraw(); });
-  window.addEventListener('load', () => { if (native()) native().previewReady(); });
+
+  // Android may pause the WebView or its media decoder when Home/Back is used.
+  // Re-open the same selected item and repaint when this preview becomes active again.
+  let resumeTimer = 0;
+  function resumePreview() {
+    clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(() => {
+      const item = recalledItem();
+      if (!item) return;
+      if (!adj || !adj.media || (adj.type === 'video' && (adj.media.ended || adj.media.error || !adj.sw))) {
+        show(item);
+        return;
+      }
+      if (adj.type === 'video') {
+        if (adj.media.readyState < 2) { show(item); return; }
+        adj.media.play().catch(() => { show(item); });
+      }
+      requestAnimationFrame(() => { if (adj) draw(); });
+    }, 120);
+  }
+  window.addEventListener('pageshow', resumePreview);
+  window.addEventListener('focus', resumePreview);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) resumePreview(); });
+  window.addEventListener('load', () => {
+    if (native()) native().previewReady();
+    // Allow the native bridge a moment to send its current selection first.
+    setTimeout(() => { if (!adj && recalledItem()) resumePreview(); }, 350);
+  });
 })();
