@@ -136,8 +136,37 @@
     return ok && sw && sh ? { sw, sh } : null;
   }
 
+  // ---- self-repair: notice a black picture that should not be black, and rebuild it ----------------------
+  const HEAL = { canvas: 0, video: 0, swap: 0 };
+  const probe = document.createElement('canvas');
+  probe.width = 8; probe.height = 8;
+  const pctx = probe.getContext('2d', { willReadFrequently: true });
+  function luma(el) {
+    try {
+      pctx.drawImage(el, 0, 0, 8, 8);
+      const d = pctx.getImageData(0, 0, 8, 8).data;
+      let t = 0;
+      for (let i = 0; i < d.length; i += 4) t += d[i] + d[i + 1] + d[i + 2];
+      return t / 192;
+    } catch (_) { return -1; }
+  }
+  const sourceBright = () => !!(source && srcSize() && luma(source.el) > 10);
+  // A canvas that shows black although the file is bright: give it a fresh drawing surface.
+  function healCanvas(cv, redraw) {
+    const l = luma(cv);
+    if (l >= 0 && l < 2 && sourceBright()) {
+      HEAL.canvas++;
+      const w = cv.width, h = cv.height;
+      cv.width = 1; cv.width = w; cv.height = h;
+      redraw();
+      return true;
+    }
+    return false;
+  }
+
   // Watchdog: if the picture ever goes missing, or a site's camera video stalls, bring it back by itself.
-  const framers = new Set();       // every running camera stream's frame function
+  const framers = new Set();
+  const streamMake = new WeakMap();   // stream -> function that builds an identical fresh one       // every running camera stream's frame function
   const pausedBefore = new WeakSet();
   const seen = new WeakMap();
   const ourVideos = () => {
@@ -155,6 +184,20 @@
       if (!document.hidden && !v.paused && v.currentTime === rec.t) rec.n++; else rec.n = 0;
       rec.t = v.currentTime;
       seen.set(v, rec);
+      // The site's video shows black although our picture is bright: re-attach, then swap in a fresh stream.
+      if (!document.hidden && v.videoWidth > 0 && !v.paused && sourceBright()) {
+        const vl = luma(v);
+        if (vl >= 0 && vl < 2) rec.b = (rec.b || 0) + 1; else rec.b = 0;
+      } else rec.b = 0;
+      if (rec.b === 2 || rec.b === 4) {
+        const so0 = v.srcObject;
+        HEAL.video++;
+        try {
+          if (rec.b === 4 && streamMake.has(so0)) { HEAL.swap++; v.srcObject = streamMake.get(so0)(); }
+          else { v.srcObject = null; v.srcObject = so0; }
+          v.play().catch(() => {});
+        } catch (_) { /* ignore */ }
+      }
       if (rec.n >= 2) {                               // playing but not moving: re-attach the stream
         rec.n = 0;
         const so = v.srcObject;
@@ -181,7 +224,7 @@
       source.el.play().catch(() => {});
     }
     wakeVideos(false);
-  }, 1500);
+  }, 1000);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) ourVideos().forEach((v) => { if (v.paused) pausedBefore.add(v); });
     else kick();
@@ -375,7 +418,7 @@
     decorate(track, dims, req.fps, facing);
     framers.add(frame);
     const timer = setInterval(frame, Math.round(1000 / req.fps));
-    const sensor = setInterval(senseSite, 500);
+    const sensor = setInterval(() => { senseSite(); healCanvas(canvas, () => frame(true)); }, 500);
     if (req.ratio && !siteRatio) { try { VcamNative.siteBox(req.ratio * 100, 100); } catch (_) { /* ignore */ } }
     let finished = false;
     const finish = () => { if (finished) return; finished = true; clearInterval(timer); clearInterval(sensor); framers.delete(frame); };
@@ -384,6 +427,7 @@
     track.addEventListener('ended', finish);
     const origClone = track.clone;
     track.clone = function () { const c = origClone.call(track); decorate(c, dims, req.fps, facing); return c; };
+    streamMake.set(stream2, () => createVirtualStream(vc));
     return stream2;
   }
 
@@ -578,7 +622,7 @@
   // ---- floating preview + touch layer (drawn inside the page, in a shadow root) ----------------------
   const inTop = (() => { try { return window.top === window; } catch (_) { return false; } })();
   const UI = { host: null, box: null, hd: null, title: null, sizeBtn: null, stage: null, sctx: null, tools: null, touch: null,
-    mirrorBtn: null, x: 12, y: 12, sw: 0, sh: 0, visible: false, u: 1 };
+    n: 0, mirrorBtn: null, x: 12, y: 12, sw: 0, sh: 0, visible: false, u: 1 };
   const CSS = [
     '*{box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent}',
     '.touch{position:fixed;left:0;top:0;right:0;bottom:0;display:none;touch-action:none;pointer-events:auto;background:rgba(128,96,255,.08);border:2px solid #8060ff}',
@@ -777,7 +821,8 @@
     UI.stage.style.width = sw + 'px'; UI.stage.style.height = sh + 'px';
     UI.box.style.width = Math.max(sw, Math.min(160, VW - 16)) + 'px';
     paint(UI.sctx, W, H);
-    UI.title.textContent = frameRatio() ? 'Site frame' : 'Preview';
+    if (++UI.n % 10 === 0) healCanvas(UI.stage, () => paint(UI.sctx, UI.stage.width, UI.stage.height));
+    UI.title.textContent = (frameRatio() ? 'Site frame' : 'Preview') + (HEAL.canvas + HEAL.video ? ' \u00B7 fixed ' + (HEAL.canvas + HEAL.video) : '');
     UI.sizeBtn.textContent = ['S', 'M', 'L'][S.box.level];
     UI.mirrorBtn.className = S.mirror ? 'on' : '';
     place();

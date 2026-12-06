@@ -183,15 +183,26 @@ class Holder(
 
     /** Re-send the current file to the studio preview that is about to be shown (edits may have changed meanwhile). */
     fun refreshPreviews(toBrowser: Boolean) {
-        if (!toBrowser && studioReady) push(studio, state.current)
+        if (!toBrowser && studioReady) {
+            studio.onResume()
+            push(studio, state.current)
+            main.postDelayed({ push(studio, state.current) }, 300)
+        }
     }
 
     /** Keep the website's camera running: wake the browser and make the page redraw its feed. */
     fun resumeBrowser() {
         if (!browserCreated) return
-        browser.onResume()
-        browser.resumeTimers()
-        browser.evaluateJavascript("window.__wjKick&&window.__wjKick()", null)
+        val kick = Runnable {
+            browser.onResume()
+            browser.resumeTimers()
+            browser.requestLayout()
+            browser.invalidate()
+            browser.evaluateJavascript("window.__wjKick&&window.__wjKick()", null)
+        }
+        // The page may not be drawable the instant it is uncovered, so repeat a few times.
+        kick.run()
+        for (d in longArrayOf(250, 900, 2500)) main.postDelayed(kick, d)
     }
 
     private fun saveUrl(url: String) {
@@ -240,7 +251,6 @@ class Holder(
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
             isVerticalScrollBarEnabled = false
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
             addJavascriptInterface(SiteBridge(state) { b -> main.post { b() } }, "VcamNative")
             val earlyScript = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
             if (earlyScript) WebViewCompat.addDocumentStartJavaScript(this, script, setOf("*"))
