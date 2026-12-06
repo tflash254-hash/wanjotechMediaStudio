@@ -30,6 +30,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +44,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -159,11 +162,12 @@ class Holder(
     private val onMic: (PermissionRequest) -> Unit
 ) {
     private val main = Handler(Looper.getMainLooper())
+    private val browserPrefs = activity.getSharedPreferences("vcam_browser", Context.MODE_PRIVATE)
+    var browsed by mutableStateOf(false)
     var studioReady by mutableStateOf(false)
     var boxReady by mutableStateOf(false)
     var progress by mutableIntStateOf(0)
     var address by mutableStateOf("")
-    private var homeLoaded = false
 
     val studio: WebView by lazy { makePreview(compact = false) { studioReady = true } }
     val box: WebView by lazy { makePreview(compact = true) { boxReady = true } }
@@ -174,11 +178,14 @@ class Holder(
         box
     }
 
-    fun openHome() {
-        if (!homeLoaded) {
-            homeLoaded = true
-            browser.loadUrl(HOME_URL)
-        }
+    /** Re-send the current file to the preview that is about to be shown (edits may have changed meanwhile). */
+    fun refreshPreviews(toBrowser: Boolean) {
+        val cur = state.current
+        if (toBrowser) { if (boxReady) push(box, cur) } else { if (studioReady) push(studio, cur) }
+    }
+
+    private fun saveUrl(url: String) {
+        if (url.startsWith("http")) browserPrefs.edit().putString("lastUrl", url).apply()
     }
 
     // ---- talking to the preview pages ----
@@ -241,6 +248,9 @@ class Holder(
             settings.allowFileAccess = false
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.loadWithOverviewMode = true
+            settings.setSupportZoom(true)              // pinch to zoom websites
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
             isVerticalScrollBarEnabled = false
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
             addJavascriptInterface(SiteBridge(state) { b -> main.post { b() } }, "VcamNative")
@@ -249,6 +259,13 @@ class Holder(
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                     if (request.url.host == "vcam.local") serveVcam(activity, state, request, allowApp = false) else null
+
+                override fun onPageFinished(view: WebView, url: String) { saveUrl(url) }
+
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    saveUrl(url)
+                    this@Holder.address = url
+                }
 
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                     this@Holder.address = url
@@ -263,7 +280,8 @@ class Holder(
                     if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) onMic(request) else request.deny()
                 }
             }
-            loadUrl("about:blank")
+            // Open the last page you were on (Google the first time) right away, in the background.
+            loadUrl(browserPrefs.getString("lastUrl", null) ?: HOME_URL)
         }
     }
 }
@@ -275,12 +293,17 @@ private fun versionName(ctx: Context): String = runCatching {
 @Composable
 fun WatecApp(state: VcamState, holder: Holder) {
     var browsing by remember { mutableStateOf(false) }
+    LaunchedEffect(browsing) {
+        if (browsing) holder.browsed = true
+        holder.refreshPreviews(browsing)
+    }
     MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Panel)) {
         Scaffold(containerColor = Bg) { pad ->
             Box(Modifier.fillMaxSize().padding(pad)) {
-                if (browsing) {
-                    BrowserScreen(holder, state, onClose = { browsing = false })
-                } else {
+                // The browser is never taken off the screen (that is what made the camera go grey).
+                // The studio simply covers it, and uncovering it brings the page back exactly as it was.
+                BrowserScreen(holder, state, active = browsing, onClose = { browsing = false })
+                if (!browsing) {
                     StudioScreen(holder, state, onOpenBrowser = { browsing = true })
                 }
             }
@@ -311,15 +334,20 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
     LaunchedEffect(holder.studioReady, cur?.id) { if (holder.studioReady) holder.push(web, cur) }
     LaunchedEffect(holder.studioReady, state.mirror, state.fitCover) { if (holder.studioReady) holder.pushOptions(web) }
 
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        Modifier.fillMaxSize().background(Bg).pointerInput(Unit) { detectTapGestures { } }.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.CameraAlt, null, tint = Color(0xFF9877FF), modifier = Modifier.size(30.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text("Watec VCamPro", color = Color.White, fontSize = 20.sp)
+                Text("Watec VCamPro  v$version", color = Color.White, fontSize = 19.sp)
                 Text("Virtual camera for the built-in browser", color = Color.LightGray, fontSize = 12.sp)
             }
-            Text("v$version", color = Color.LightGray, fontSize = 12.sp)
+            if (holder.browsed) {
+                OutlinedButton(onClick = onOpenBrowser) { Text("Return to page", fontSize = 12.sp) }
+            }
         }
 
         Card(
@@ -393,7 +421,7 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
                 Text(if (state.enabled) "Stop camera" else "Start camera", fontSize = 15.sp)
             }
             OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.weight(1f).height(52.dp)) {
-                Text("Open browser", fontSize = 15.sp)
+                Text(if (holder.browsed) "Return to browser" else "Open browser", fontSize = 15.sp)
             }
         }
     }
@@ -446,15 +474,14 @@ private fun navigate(web: WebView, input: String) {
 }
 
 @Composable
-fun BrowserScreen(holder: Holder, state: VcamState, onClose: () -> Unit) {
+fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: () -> Unit) {
     val web = holder.browser
     var showBox by remember { mutableStateOf(true) }
     var touchAdjust by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf(holder.address) }
 
-    LaunchedEffect(Unit) { holder.openHome() }
     LaunchedEffect(holder.address) { if (holder.address.isNotEmpty()) text = holder.address }
-    BackHandler { if (web.canGoBack()) web.goBack() else onClose() }
+    BackHandler(enabled = active) { if (web.canGoBack()) web.goBack() else onClose() }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -568,10 +595,6 @@ fun FloatingPreview(holder: Holder, state: VcamState, onClose: () -> Unit) {
                 if (state.matchSite && state.siteRatio > 0f) "Site frame" else "Preview",
                 color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f)
             )
-            Text(
-                "Mirror", fontSize = 11.sp, color = if (state.mirror) Accent else Color.White,
-                modifier = Modifier.clickable { state.changeMirror(!state.mirror) }.padding(horizontal = 6.dp, vertical = 6.dp)
-            )
             Icon(Icons.Default.Refresh, "Refresh feed", tint = Color.White,
                 modifier = Modifier.size(26.dp).clickable { state.refreshFeed() }.padding(4.dp))
             Text(
@@ -582,5 +605,29 @@ fun FloatingPreview(holder: Holder, state: VcamState, onClose: () -> Unit) {
                 modifier = Modifier.size(26.dp).clickable { onClose() }.padding(4.dp))
         }
         AndroidView(factory = { web }, modifier = Modifier.fillMaxWidth().height(boxHeight.dp))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Tool("\u21BA 90") { web.evaluateJavascript("preview.rotate(-1)", null) }
+            Tool("\u21BB 90") { web.evaluateJavascript("preview.rotate(1)", null) }
+            Tool("Flip \u21C6") { web.evaluateJavascript("preview.flip('x')", null) }
+            Tool("Flip \u21C5") { web.evaluateJavascript("preview.flip('y')", null) }
+            Tool("Zoom +") { web.evaluateJavascript("preview.zoom(1.2)", null) }
+            Tool("Zoom \u2212") { web.evaluateJavascript("preview.zoom(0.83)", null) }
+            Tool("Mirror", on = state.mirror) { state.changeMirror(!state.mirror) }
+            Tool("Reset") { web.evaluateJavascript("preview.reset()", null) }
+        }
     }
+}
+
+@Composable
+private fun Tool(label: String, on: Boolean = false, onClick: () -> Unit) {
+    Text(
+        label, color = Color.White, fontSize = 12.sp,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp))
+            .background(if (on) Accent else Color(0xFF262C44))
+            .clickable { onClick() }
+            .padding(horizontal = 9.dp, vertical = 6.dp)
+    )
 }

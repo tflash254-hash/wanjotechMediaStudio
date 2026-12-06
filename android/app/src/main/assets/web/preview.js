@@ -180,6 +180,17 @@
     change((v) => { v.s = Math.min(4, Math.max(1, v.s * Math.exp(-e.deltaY * 0.0015))); });
   }, { passive: false });
 
-  window.preview = { show, options, frame, gesture };
+  // Buttons of the floating box in the browser call these.
+  const press = (id) => () => { const b = $(id); if (b && b.onclick) b.onclick(); };
+  window.preview = {
+    show, options, frame, gesture,
+    rotate: (dir) => (dir > 0 ? press('rotR') : press('rotL'))(),
+    flip: (axis) => (axis === 'y' ? press('flipV') : press('flipH'))(),
+    reset: press('reset'),
+    zoom: (f) => change((v) => { v.s = clampN(v.s * f, 1, 4); }, true)
+  };
+  // Redraw whenever the picture area changes size (the floating box is created hidden and resized later).
+  if (window.ResizeObserver) new ResizeObserver(() => { if (adj) redraw(); }).observe(screen);
+  window.addEventListener('resize', () => { if (adj) redraw(); });
   window.addEventListener('load', () => { if (native()) native().previewReady(); });
 })();
