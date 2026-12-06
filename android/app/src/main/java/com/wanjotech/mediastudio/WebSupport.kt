@@ -19,6 +19,22 @@ class SiteBridge(private val state: VcamState, private val post: (() -> Unit) ->
 
     @JavascriptInterface
     fun siteBox(w: Double, h: Double) { post { state.reportSite(w, h) } }
+
+    /** Adjustments made on the floating preview or by touch on the page (only for the file that is showing). */
+    @JavascriptInterface
+    fun onEdit(id: String, json: String) { post { if (state.current?.id == id) state.setEdit(id, json) } }
+
+    @JavascriptInterface
+    fun setMirror(on: Boolean) { post { state.changeMirror(on) } }
+
+    @JavascriptInterface
+    fun refreshFeed() { post { state.refreshFeed() } }
+
+    @JavascriptInterface
+    fun hideBox() { post { state.changeShowBox(false) } }
+
+    @JavascriptInterface
+    fun setBoxLevel(level: Int) { post { state.changeBoxLevel(level) } }
 }
 
 /** Exposed to the app's own preview pages only. */

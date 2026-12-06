@@ -36,6 +36,9 @@ class VcamState(context: Context) {
     var loop by mutableStateOf(true); private set
     var matchSite by mutableStateOf(true); private set
     var siteRatio by mutableFloatStateOf(0f); private set
+    var showBox by mutableStateOf(true); private set
+    var touchAdjust by mutableStateOf(false); private set
+    var boxLevel by mutableIntStateOf(1); private set
 
     @Volatile
     var json: String = "{}"
@@ -65,6 +68,8 @@ class VcamState(context: Context) {
         fitCover = prefs.getBoolean("fitCover", true)
         loop = prefs.getBoolean("loop", true)
         matchSite = prefs.getBoolean("matchSite", true)
+        boxLevel = prefs.getInt("boxLevel", 1).coerceIn(0, 2)
+        showBox = prefs.getBoolean("showBox", true)
         publish()
     }
 
@@ -113,12 +118,15 @@ class VcamState(context: Context) {
     fun changeFit(v: Boolean) { fitCover = v; changed() }
     fun changeLoop(v: Boolean) { loop = v; changed() }
     fun changeMatchSite(v: Boolean) { matchSite = v; changed() }
+    fun changeShowBox(v: Boolean) { showBox = v; changed() }
+    fun changeTouch(v: Boolean) { touchAdjust = v; publish() }
+    fun changeBoxLevel(v: Int) { boxLevel = v.coerceIn(0, 2); changed() }
 
     /** The website's camera box was measured by the page. */
     fun reportSite(w: Double, h: Double) {
         if (w < 20 || h < 20) return
         val r = (w / h).toFloat()
-        if (abs(r - siteRatio) > 0.01f) siteRatio = r
+        if (abs(r - siteRatio) > 0.01f) { siteRatio = r; publish() }
     }
 
     /** Make the website reload the current file (fixes a feed that stopped showing). */
@@ -146,7 +154,7 @@ class VcamState(context: Context) {
         prefs.edit()
             .putString("items", arr.toString()).putInt("index", index)
             .putBoolean("mirror", mirror).putBoolean("fitCover", fitCover).putBoolean("loop", loop)
-            .putBoolean("matchSite", matchSite)
+            .putBoolean("matchSite", matchSite).putInt("boxLevel", boxLevel).putBoolean("showBox", showBox)
             .apply()
     }
 
@@ -158,6 +166,10 @@ class VcamState(context: Context) {
         o.put("fit", if (fitCover) "cover" else "contain")
         o.put("loop", loop)
         o.put("nonce", nonce)
+        o.put("box", JSONObject().put("show", showBox).put("level", boxLevel))
+        o.put("touch", touchAdjust)
+        o.put("match", matchSite)
+        o.put("site", siteRatio.toDouble())
         current?.let { cur ->
             o.put("item", itemJson(cur, withEdit = false))
             edits[cur.id]?.let { e -> runCatching { o.put("edit", JSONObject(e)) } }

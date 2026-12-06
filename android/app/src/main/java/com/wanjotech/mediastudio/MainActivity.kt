@@ -146,6 +146,11 @@ class MainActivity : ComponentActivity() {
         Handler(Looper.getMainLooper()).postDelayed({ holder.warmUp() }, 400)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::holder.isInitialized) holder.resumeBrowser()
+    }
+
     override fun onPause() {
         state.flush()
         super.onPause()
@@ -165,23 +170,28 @@ class Holder(
     private val browserPrefs = activity.getSharedPreferences("vcam_browser", Context.MODE_PRIVATE)
     var browsed by mutableStateOf(false)
     var studioReady by mutableStateOf(false)
-    var boxReady by mutableStateOf(false)
     var progress by mutableIntStateOf(0)
     var address by mutableStateOf("")
 
     val studio: WebView by lazy { makePreview(compact = false) { studioReady = true } }
-    val box: WebView by lazy { makePreview(compact = true) { boxReady = true } }
-    val browser: WebView by lazy { makeBrowser() }
+    private var browserCreated = false
+    val browser: WebView by lazy { browserCreated = true; makeBrowser() }
 
     fun warmUp() {
         browser
-        box
     }
 
-    /** Re-send the current file to the preview that is about to be shown (edits may have changed meanwhile). */
+    /** Re-send the current file to the studio preview that is about to be shown (edits may have changed meanwhile). */
     fun refreshPreviews(toBrowser: Boolean) {
-        val cur = state.current
-        if (toBrowser) { if (boxReady) push(box, cur) } else { if (studioReady) push(studio, cur) }
+        if (!toBrowser && studioReady) push(studio, state.current)
+    }
+
+    /** Keep the website's camera running: wake the browser and make the page redraw its feed. */
+    fun resumeBrowser() {
+        if (!browserCreated) return
+        browser.onResume()
+        browser.resumeTimers()
+        browser.evaluateJavascript("window.__wjKick&&window.__wjKick()", null)
     }
 
     private fun saveUrl(url: String) {
@@ -198,28 +208,6 @@ class Holder(
         web.evaluateJavascript(
             "preview.options({mirror:${state.mirror},fit:'${if (state.fitCover) "cover" else "contain"}'})", null
         )
-    }
-
-    fun pushFrame(web: WebView, ratio: Float) {
-        web.evaluateJavascript("preview.frame($ratio)", null)
-    }
-
-    // Touch gestures over the website arrive many times a second: merge them and send one update per frame.
-    private var gx = 0f
-    private var gy = 0f
-    private var gs = 1f
-    private var ga = 0f
-    private var gestureQueued = false
-
-    fun gesture(fx: Float, fy: Float, scale: Float, angle: Float) {
-        gx += fx; gy += fy; gs *= scale; ga += angle
-        if (gestureQueued) return
-        gestureQueued = true
-        main.postDelayed({
-            gestureQueued = false
-            box.evaluateJavascript("preview.gesture($gx,$gy,$gs,$ga)", null)
-            gx = 0f; gy = 0f; gs = 1f; ga = 0f
-        }, 16)
     }
 
     // ---- web view factories ----
@@ -294,7 +282,7 @@ private fun versionName(ctx: Context): String = runCatching {
 fun WatecApp(state: VcamState, holder: Holder) {
     var browsing by remember { mutableStateOf(false) }
     LaunchedEffect(browsing) {
-        if (browsing) holder.browsed = true
+        if (browsing) { holder.browsed = true; holder.resumeBrowser() }
         holder.refreshPreviews(browsing)
     }
     MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Panel)) {
@@ -476,8 +464,6 @@ private fun navigate(web: WebView, input: String) {
 @Composable
 fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: () -> Unit) {
     val web = holder.browser
-    var showBox by remember { mutableStateOf(true) }
-    var touchAdjust by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf(holder.address) }
 
     LaunchedEffect(holder.address) { if (holder.address.isNotEmpty()) text = holder.address }
@@ -509,22 +495,6 @@ fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: ()
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
 
-            // While "touch adjust" is on, finger gestures over the site move / zoom / rotate the file.
-            if (touchAdjust) {
-                Box(
-                    Modifier.fillMaxSize()
-                        .background(Color(0x148060FF))
-                        .border(2.dp, Accent)
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, rotation ->
-                                holder.gesture(pan.x / size.width, pan.y / size.height, zoom, rotation)
-                            }
-                        }
-                )
-            }
-
-            if (showBox) FloatingPreview(holder, state, onClose = { showBox = false })
-
             Row(
                 Modifier.align(Alignment.BottomCenter).padding(10.dp)
                     .background(Color(0xEE11131A), RoundedCornerShape(28.dp)).padding(horizontal = 4.dp, vertical = 2.dp),
@@ -544,90 +514,13 @@ fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: ()
                 IconButton(onClick = { state.step(1) }, enabled = state.items.size > 1) {
                     Icon(Icons.Default.SkipNext, "Next", tint = Color.White)
                 }
-                IconButton(onClick = { showBox = !showBox }) {
-                    Icon(Icons.Default.Visibility, "Preview box", tint = if (showBox) Accent else Color.White)
+                IconButton(onClick = { state.changeShowBox(!state.showBox) }) {
+                    Icon(Icons.Default.Visibility, "Preview box", tint = if (state.showBox) Accent else Color.White)
                 }
-                IconButton(onClick = { touchAdjust = !touchAdjust }) {
-                    Icon(Icons.Default.PanTool, "Touch adjust", tint = if (touchAdjust) Accent else Color.White)
+                IconButton(onClick = { state.changeTouch(!state.touchAdjust) }) {
+                    Icon(Icons.Default.PanTool, "Touch adjust", tint = if (state.touchAdjust) Accent else Color.White)
                 }
             }
         }
     }
-}
-
-/**
- * The floating preview. Its shape follows the website's camera box exactly, so what you frame here
- * is what the site captures. Drag the title bar to move it; drag, pinch and twist inside to position the file.
- */
-@Composable
-fun FloatingPreview(holder: Holder, state: VcamState, onClose: () -> Unit) {
-    val web = holder.box
-    val cur = state.current
-    var off by remember { mutableStateOf(IntOffset(24, 24)) }
-    var level by remember { mutableIntStateOf(1) }
-
-    LaunchedEffect(holder.boxReady, cur?.id) { if (holder.boxReady) holder.push(web, cur) }
-    LaunchedEffect(holder.boxReady, state.mirror, state.fitCover) { if (holder.boxReady) holder.pushOptions(web) }
-    LaunchedEffect(holder.boxReady, state.siteRatio, state.matchSite) {
-        if (holder.boxReady) holder.pushFrame(web, if (state.matchSite) state.siteRatio else 0f)
-    }
-
-    val ratio = (if (state.siteRatio > 0.2f) state.siteRatio else 16f / 9f).coerceIn(0.4f, 2.5f)
-    val base = listOf(150, 210, 290)[level]
-    val boxHeight = (base / ratio).coerceAtMost(380f)
-
-    Column(
-        Modifier.offset { off }.width(base.dp).clip(RoundedCornerShape(12.dp)).background(Panel)
-            .border(1.dp, Accent, RoundedCornerShape(12.dp))
-    ) {
-        Row(
-            Modifier.fillMaxWidth().height(32.dp)
-                .pointerInput(Unit) {
-                    detectDragGestures { change, drag ->
-                        change.consume()
-                        off = IntOffset(off.x + drag.x.roundToInt(), off.y + drag.y.roundToInt())
-                    }
-                }
-                .padding(start = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                if (state.matchSite && state.siteRatio > 0f) "Site frame" else "Preview",
-                color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f)
-            )
-            Icon(Icons.Default.Refresh, "Refresh feed", tint = Color.White,
-                modifier = Modifier.size(26.dp).clickable { state.refreshFeed() }.padding(4.dp))
-            Text(
-                listOf("S", "M", "L")[level], fontSize = 12.sp, color = Color.White,
-                modifier = Modifier.clickable { level = (level + 1) % 3 }.padding(horizontal = 6.dp, vertical = 6.dp)
-            )
-            Icon(Icons.Default.Close, "Hide preview", tint = Color.White,
-                modifier = Modifier.size(26.dp).clickable { onClose() }.padding(4.dp))
-        }
-        AndroidView(factory = { web }, modifier = Modifier.fillMaxWidth().height(boxHeight.dp))
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Tool("\u21BA 90") { web.evaluateJavascript("preview.rotate(-1)", null) }
-            Tool("\u21BB 90") { web.evaluateJavascript("preview.rotate(1)", null) }
-            Tool("Flip \u21C6") { web.evaluateJavascript("preview.flip('x')", null) }
-            Tool("Flip \u21C5") { web.evaluateJavascript("preview.flip('y')", null) }
-            Tool("Zoom +") { web.evaluateJavascript("preview.zoom(1.2)", null) }
-            Tool("Zoom \u2212") { web.evaluateJavascript("preview.zoom(0.83)", null) }
-            Tool("Mirror", on = state.mirror) { state.changeMirror(!state.mirror) }
-            Tool("Reset") { web.evaluateJavascript("preview.reset()", null) }
-        }
-    }
-}
-
-@Composable
-private fun Tool(label: String, on: Boolean = false, onClick: () -> Unit) {
-    Text(
-        label, color = Color.White, fontSize = 12.sp,
-        modifier = Modifier.clip(RoundedCornerShape(8.dp))
-            .background(if (on) Accent else Color(0xFF262C44))
-            .clickable { onClick() }
-            .padding(horizontal = 9.dp, vertical = 6.dp)
-    )
 }

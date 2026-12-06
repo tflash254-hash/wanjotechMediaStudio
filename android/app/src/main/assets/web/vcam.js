@@ -17,7 +17,9 @@
   const even = (v) => Math.round(v / 2) * 2;
 
   // ---- state, read from the app --------------------------------------------------------------------
-  const S = { enabled: false, mirror: false, fit: 'cover', loop: true, item: null, edit: null, nonce: 0 };
+  const S = { enabled: false, mirror: false, fit: 'cover', loop: true, item: null, edit: null, nonce: 0,
+    box: { show: true, level: 1 }, touch: false, site: 0, match: true };
+  let localUntil = 0;                                    // while the user is adjusting here, ignore the app's older copy of the edit
   let lastRev = -1;
   function cleanEdit(e) {
     if (!e || typeof e !== 'object') return null;
@@ -27,6 +29,7 @@
       angle: clamp(n(e.angle, 0), -45, 45), zoom: clamp(n(e.zoom, 1), 1, 4),
       fx: !!e.fx, fy: !!e.fy, crop: null
     };
+    if (e.view && typeof e.view === 'object') out.view = e.view;
     if (e.crop && typeof e.crop === 'object') {
       const x = clamp(n(e.crop.x, 0), 0, 0.99), y = clamp(n(e.crop.y, 0), 0, 0.99);
       out.crop = { x, y, w: clamp(n(e.crop.w, 1), 0.01, 1 - x), h: clamp(n(e.crop.h, 1), 0.01, 1 - y) };
@@ -46,11 +49,16 @@
     S.mirror = !!d.mirror;
     S.fit = d.fit === 'contain' ? 'contain' : 'cover';
     S.loop = d.loop !== false;
-    S.edit = cleanEdit(d.edit);
+    if (Date.now() >= localUntil) S.edit = cleanEdit(d.edit);
+    S.box = { show: !d.box || d.box.show !== false, level: clamp((d.box && d.box.level) | 0, 0, 2) };
+    S.touch = !!d.touch;
+    S.site = +d.site > 0 ? +d.site : 0;
+    S.match = d.match !== false;
     const nonce = d.nonce || 0;
     const force = nonce !== S.nonce;                       // "Refresh" in the app: reload the file
     S.nonce = nonce;
     setItem(d.enabled && d.item ? d.item : null, force);
+    syncUI();
   }
 
   // ---- current photo / video -------------------------------------------------------------------------
@@ -128,7 +136,41 @@
     return ok && sw && sh ? { sw, sh } : null;
   }
 
-  // Watchdog: if the picture ever goes missing, or a video stalls, bring it back by itself.
+  // Watchdog: if the picture ever goes missing, or a site's camera video stalls, bring it back by itself.
+  const framers = new Set();       // every running camera stream's frame function
+  const pausedBefore = new WeakSet();
+  const seen = new WeakMap();
+  const ourVideos = () => {
+    const out = [];
+    document.querySelectorAll('video').forEach((v) => {
+      const so = v.srcObject;
+      if (so && so.getVideoTracks && so.getVideoTracks().some((t) => ours.has(t) && t.readyState === 'live')) out.push(v);
+    });
+    return out;
+  };
+  function wakeVideos(resume) {
+    ourVideos().forEach((v) => {
+      if (resume && v.paused && !v.ended && !pausedBefore.has(v)) v.play().catch(() => {});
+      const rec = seen.get(v) || { t: -1, n: 0 };
+      if (!document.hidden && !v.paused && v.currentTime === rec.t) rec.n++; else rec.n = 0;
+      rec.t = v.currentTime;
+      seen.set(v, rec);
+      if (rec.n >= 2) {                               // playing but not moving: re-attach the stream
+        rec.n = 0;
+        const so = v.srcObject;
+        try { v.srcObject = null; v.srcObject = so; v.play().catch(() => {}); } catch (_) { /* ignore */ }
+      }
+    });
+  }
+  // Redraw everything now and restart anything that stopped while the page was hidden.
+  function kick() {
+    lastRev = -1; readState();
+    if (source && source.kind === 'video') source.el.play().catch(() => {});
+    framers.forEach((f) => { try { f(true); } catch (_) { /* ignore */ } });
+    wakeVideos(true);
+    syncUI();
+  }
+  Object.defineProperty(window, '__wjKick', { value: kick, enumerable: false });
   setInterval(() => {
     if (!S.enabled || !currentItem) return;
     if (!source || !srcSize()) {
@@ -137,11 +179,16 @@
     } else if (source.kind === 'video' && source.el.paused) {
       source.el.play().catch(() => {});
     }
+    wakeVideos(false);
   }, 1500);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && source && source.kind === 'video') source.el.play().catch(() => {});
+    if (document.hidden) ourVideos().forEach((v) => { if (v.paused) pausedBefore.add(v); });
+    else kick();
   });
+  window.addEventListener('pageshow', kick);
+  window.addEventListener('focus', kick);
 
+  const ours = new WeakSet();
   // ---- edit maths (same as the app's preview) --------------------------------------------------------
   function boxOf(sw, sh, e) {
     const th = (((e ? e.rot : 0) + (e ? e.angle : 0)) * Math.PI) / 180;
@@ -161,7 +208,6 @@
 
   // The box the site shows the camera in. It is reported to the app so the floating preview box can
   // take exactly the same shape, and a square box gets a square picture.
-  const ours = new WeakSet();
   let siteRatio = 0;
   let reported = 0;
   function senseSite() {
@@ -193,6 +239,9 @@
     ctx.fillText('Load a photo or video in the app', W / 2, H / 2 + H * 0.05);
   }
 
+  // Shape of the website's camera box (0 = unknown or matching switched off).
+  const frameRatio = () => (S.match ? (siteRatio || S.site || 0) : 0);
+
   function aspectFor(req) {
     const info = srcSize();
     if (info && S.edit && S.edit.crop) {
@@ -200,8 +249,7 @@
       const c = cropPx(b.BW, b.BH, S.edit);
       return c.w / c.h;
     }
-    if (siteRatio) return siteRatio;
-    return req.ratio || req.w / req.h;
+    return frameRatio() || req.ratio || req.w / req.h;
   }
 
   function paint(ctx, W, H) {
@@ -303,7 +351,7 @@
     const canvas = document.createElement('canvas');
     canvas.width = dims.w; canvas.height = dims.h;
     const ctx = canvas.getContext('2d', { alpha: false });
-    let tick = 0;
+    let tick = 0, track = null, manual = false;
     const frame = (force) => {
       // A still photo only needs a refresh about 15 times a second; videos run at the requested rate.
       if (!force && source && source.kind !== 'video' && (tick++ % Math.max(1, Math.round(req.fps / 15))) !== 0) return;
@@ -312,22 +360,30 @@
       if (w !== canvas.width || h !== canvas.height) { canvas.width = w; canvas.height = h; }
       dims.w = canvas.width; dims.h = canvas.height;
       paint(ctx, canvas.width, canvas.height);
+      // Frames are pushed by hand, so the picture keeps flowing even when the screen is not repainting.
+      if (manual && track) { try { track.requestFrame(); } catch (_) { /* ignore */ } }
     };
     frame(true);
-    const stream = canvas.captureStream(req.fps);
-    const track = stream.getVideoTracks()[0];
+    const stream = canvas.captureStream(0);
+    track = stream.getVideoTracks()[0];
+    manual = typeof track.requestFrame === 'function';
+    if (!manual) { track.stop(); }
+    const stream2 = manual ? stream : canvas.captureStream(req.fps);
+    if (!manual) track = stream2.getVideoTracks()[0];
+    if (manual) track.requestFrame();
     decorate(track, dims, req.fps, facing);
+    framers.add(frame);
     const timer = setInterval(frame, Math.round(1000 / req.fps));
     const sensor = setInterval(senseSite, 500);
     if (req.ratio && !siteRatio) { try { VcamNative.siteBox(req.ratio * 100, 100); } catch (_) { /* ignore */ } }
     let finished = false;
-    const finish = () => { if (finished) return; finished = true; clearInterval(timer); clearInterval(sensor); };
+    const finish = () => { if (finished) return; finished = true; clearInterval(timer); clearInterval(sensor); framers.delete(frame); };
     const origStop = track.stop;
     track.stop = function () { origStop.call(track); finish(); };
     track.addEventListener('ended', finish);
     const origClone = track.clone;
     track.clone = function () { const c = origClone.call(track); decorate(c, dims, req.fps, facing); return c; };
-    return stream;
+    return stream2;
   }
 
   // ---- overriding the browser APIs -------------------------------------------------------------------
@@ -390,6 +446,355 @@
   ['getUserMedia', 'webkitGetUserMedia', 'mozGetUserMedia'].forEach((n) => {
     if (n in Navigator.prototype) define(Navigator.prototype, n, legacy);
   });
+
+  // ---- picture maths for adjusting on the page (same as the app's home preview) -------------------------
+  const RATIOS = { '1:1': 1, '3:4': 3 / 4, '4:3': 4 / 3, '4:5': 4 / 5, '16:9': 16 / 9, '9:16': 9 / 16 };
+  function layout(v, sw, sh) {
+    const b = boxOf(sw, sh, v);
+    const rot90 = v.rot % 180 !== 0;
+    const A = v.rv > 0 ? v.rv : (rot90 ? sh / sw : sw / sh);
+    let w0 = b.BW, h0 = w0 / A;
+    if (h0 > b.BH) { h0 = b.BH; w0 = h0 * A; }
+    const cos = Math.cos(b.th), sin = Math.sin(b.th);
+    const inside = (cx, cy, w, h) => {
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+        const px = cx + sx * w / 2 - b.BW / 2, py = cy + sy * h / 2 - b.BH / 2;
+        const ix = px * cos + py * sin, iy = -px * sin + py * cos;
+        if (Math.abs(ix) > sw / 2 + 0.5 || Math.abs(iy) > sh / 2 + 0.5) return false;
+      }
+      return true;
+    };
+    let lo = 0, hi = 1;
+    if (inside(b.BW / 2, b.BH / 2, w0, h0)) lo = 1;
+    else for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; if (inside(b.BW / 2, b.BH / 2, w0 * m, h0 * m)) lo = m; else hi = m; }
+    return { BW: b.BW, BH: b.BH, w0, h0, f0: Math.max(0.05, lo), inside };
+  }
+  function windowSize(L, s) { const k = L.f0 / clamp(s, 1, 4); return { w: L.w0 * k, h: L.h0 * k }; }
+  function placeWindow(L, v, cxPx, cyPx) {
+    const { w, h } = windowSize(L, v.s);
+    const fix = (x, y) => [clamp(x, w / 2, L.BW - w / 2), clamp(y, h / 2, L.BH - h / 2)];
+    const cur = fix(v.cx * L.BW, v.cy * L.BH), want = fix(cxPx, cyPx);
+    let out;
+    if (L.inside(want[0], want[1], w, h)) out = want;
+    else if (L.inside(want[0], cur[1], w, h)) out = [want[0], cur[1]];
+    else if (L.inside(cur[0], want[1], w, h)) out = [cur[0], want[1]];
+    else if (L.inside(cur[0], cur[1], w, h)) out = cur;
+    else out = [L.BW / 2, L.BH / 2];
+    v.cx = out[0] / L.BW; v.cy = out[1] / L.BH;
+  }
+  function snapRatio(r) { for (const k of Object.keys(RATIOS)) if (Math.abs(r / RATIOS[k] - 1) < 0.03) return k; return null; }
+  function buildEdit(v, L) {
+    placeWindow(L, v, v.cx * L.BW, v.cy * L.BH);
+    const { w, h } = windowSize(L, v.s);
+    const r4 = (n) => Math.round(n * 10000) / 10000;
+    const crop = { x: (v.cx * L.BW - w / 2) / L.BW, y: (v.cy * L.BH - h / 2) / L.BH, w: w / L.BW, h: h / L.BH };
+    const full = crop.x < 0.002 && crop.y < 0.002 && crop.w > 0.998 && crop.h > 0.998;
+    const plain = v.rot === 0 && Math.abs(v.angle) < 0.05 && !v.fx && !v.fy && v.s <= 1.001 && !v.rv;
+    if (full && plain) return null;
+    return {
+      rot: v.rot, angle: Math.round(v.angle * 10) / 10, zoom: 1, fx: !!v.fx, fy: !!v.fy,
+      crop: full ? null : { x: r4(crop.x), y: r4(crop.y), w: r4(crop.w), h: r4(crop.h) },
+      ratio: v.rv ? (snapRatio(v.rv) || 'site') : 'free',
+      view: { s: Math.round(v.s * 1000) / 1000, cx: r4(v.cx), cy: r4(v.cy), rv: v.rv ? r4(v.rv) : 0 }
+    };
+  }
+  function viewFromEdit(e, sw, sh) {
+    const v = { rot: 0, angle: 0, fx: false, fy: false, rv: 0, s: 1, cx: 0.5, cy: 0.5 };
+    if (!e) return v;
+    v.rot = e.rot || 0; v.angle = e.angle || 0; v.fx = !!e.fx; v.fy = !!e.fy;
+    if (e.view) { v.rv = e.view.rv || 0; v.s = clamp(e.view.s || 1, 1, 4); v.cx = e.view.cx; v.cy = e.view.cy; return v; }
+    const L0 = layout(v, sw, sh);
+    if (e.crop) {
+      v.cx = e.crop.x + e.crop.w / 2; v.cy = e.crop.y + e.crop.h / 2;
+      const asp = (e.crop.w * L0.BW) / (e.crop.h * L0.BH);
+      const own = v.rot % 180 ? sh / sw : sw / sh;
+      v.rv = Math.abs(asp / own - 1) < 0.02 ? 0 : asp;
+      const L = layout(v, sw, sh);
+      v.s = clamp(L.f0 * L.w0 / (e.crop.w * L.BW) * (e.zoom || 1), 1, 4);
+    } else v.s = clamp(e.zoom || 1, 1, 4);
+    return v;
+  }
+
+  // ---- adjusting the picture: used by the floating preview and by touch-adjust ------------------------
+  let view = null, viewKey = '', emitT = 0;
+  function vstate() {
+    const info = srcSize();
+    if (!info || !currentId) return null;
+    const key = currentId + '|' + JSON.stringify(S.edit);
+    if (!view || key !== viewKey) { view = viewFromEdit(S.edit, info.sw, info.sh); viewKey = key; }
+    return { v: view, info, L: layout(view, info.sw, info.sh) };
+  }
+  function emit(final) {
+    clearTimeout(emitT);
+    const id = currentId, json = S.edit ? JSON.stringify(S.edit) : '';
+    const send = () => { try { VcamNative.onEdit(id, json); } catch (_) { /* older app */ } };
+    if (final) send(); else emitT = setTimeout(send, 70);
+  }
+  function change(fn, final) {
+    const o = vstate();
+    if (!o) return;
+    fn(o.v, o.L);
+    const fr = frameRatio();
+    if (fr) o.v.rv = fr;                                   // the picture is always the shape of the site's camera box
+    S.edit = cleanEdit(buildEdit(o.v, layout(o.v, o.info.sw, o.info.sh)));
+    viewKey = currentId + '|' + JSON.stringify(S.edit);
+    localUntil = Date.now() + 700;
+    drawStage();
+    emit(final);
+  }
+  function addAngle(v, deg) {
+    const t = v.rot + v.angle + deg, r = Math.round(t / 90) * 90;
+    v.rot = ((r % 360) + 360) % 360;
+    v.angle = Math.round((t - r) * 10) / 10;
+  }
+  const acts = {
+    rotR: () => change((v) => { v.rot = (v.rot + 90) % 360; const x = v.cx; v.cx = 1 - v.cy; v.cy = x; }, true),
+    rotL: () => change((v) => { v.rot = (v.rot + 270) % 360; const x = v.cx; v.cx = v.cy; v.cy = 1 - x; }, true),
+    flipH: () => change((v) => { v.fx = !v.fx; }, true),
+    flipV: () => change((v) => { v.fy = !v.fy; }, true),
+    zoomIn: () => change((v) => { v.s = clamp(v.s * 1.2, 1, 4); }, true),
+    zoomOut: () => change((v) => { v.s = clamp(v.s / 1.2, 1, 4); }, true),
+    reset: () => {                                        // back to the original, untouched picture
+      if (!currentId) return;
+      S.edit = null; view = null; viewKey = '';
+      localUntil = Date.now() + 700;
+      emit(true); drawStage();
+    },
+    mirror: () => { S.mirror = !S.mirror; try { VcamNative.setMirror(S.mirror); } catch (_) { /* older app */ } drawStage(); },
+    refresh: () => { try { VcamNative.refreshFeed(); } catch (_) { /* older app */ } },
+    close: () => { S.box.show = false; syncUI(); try { VcamNative.hideBox(); } catch (_) { /* older app */ } },
+    size: () => { S.box.level = (S.box.level + 1) % 3; syncUI(); try { VcamNative.setBoxLevel(S.box.level); } catch (_) { /* older app */ } }
+  };
+  // Move (fractions of the visible width / height), scale and twist.
+  function gesture(fx, fy, scale, angle) {
+    if ((scale && scale !== 1) || angle) change((v) => { if (scale) v.s = clamp(v.s * scale, 1, 4); if (angle) addAngle(v, angle); });
+    if (fx || fy) {
+      const sign = S.mirror ? -1 : 1;
+      change((v, L) => { const win = windowSize(L, v.s); placeWindow(L, v, v.cx * L.BW - sign * fx * win.w, v.cy * L.BH - fy * win.h); });
+    }
+  }
+
+  // ---- floating preview + touch layer (drawn inside the page, in a shadow root) ----------------------
+  const inTop = (() => { try { return window.top === window; } catch (_) { return false; } })();
+  const UI = { host: null, box: null, hd: null, title: null, sizeBtn: null, stage: null, sctx: null, tools: null, touch: null,
+    mirrorBtn: null, x: 12, y: 12, sw: 0, sh: 0, visible: false, u: 1 };
+  const CSS = [
+    '*{box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent}',
+    '.touch{position:fixed;left:0;top:0;right:0;bottom:0;display:none;touch-action:none;pointer-events:auto;background:rgba(128,96,255,.08);border:2px solid #8060ff}',
+    '.box{position:fixed;left:0;top:0;display:none;pointer-events:auto;background:#191d2d;border:1px solid #8060ff;border-radius:12px;overflow:hidden;color:#fff;font-size:12px;box-shadow:0 6px 24px rgba(0,0,0,.55);transform-origin:0 0}',
+    '.hd{display:flex;align-items:center;gap:2px;padding:2px 3px 2px 9px;min-height:36px;touch-action:none}',
+    '.t{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}',
+    'button{flex:0 0 auto;border:0;border-radius:8px;background:#262c44;color:#fff;font-size:12px;line-height:1;padding:8px 10px;min-width:34px;margin:0}',
+    'button.on{background:#8060ff}',
+    '.hd button{background:transparent;font-size:16px;padding:7px 8px}',
+    '.stage{display:block;margin:0 auto;touch-action:none;background:#000}',
+    '.tools{display:flex;flex-wrap:wrap;gap:4px;padding:5px}'
+  ].join('\n');
+  function mk(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text) n.textContent = text;
+    return n;
+  }
+  function btn(label, fn, cls) {
+    const b = mk('button', cls || '', label);
+    b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+    return b;
+  }
+  function buildUI() {
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;display:block';
+    const root = host.attachShadow({ mode: 'open' });
+    try { const sh = new CSSStyleSheet(); sh.replaceSync(CSS); root.adoptedStyleSheets = [sh]; }
+    catch (_) { const st = document.createElement('style'); st.textContent = CSS; root.appendChild(st); }
+    UI.touch = mk('div', 'touch');
+    UI.box = mk('div', 'box');
+    UI.hd = mk('div', 'hd');
+    UI.title = mk('span', 't', 'Preview');
+    UI.sizeBtn = btn('M', acts.size);
+    UI.hd.append(UI.title, btn('↻', acts.refresh), UI.sizeBtn, btn('✕', acts.close));
+    UI.stage = mk('canvas', 'stage');
+    UI.sctx = UI.stage.getContext('2d', { alpha: false });
+    UI.tools = mk('div', 'tools');
+    UI.mirrorBtn = btn('Mirror', acts.mirror);
+    UI.tools.append(
+      btn('↺ 90', acts.rotL), btn('↻ 90', acts.rotR), btn('Flip ⇆', acts.flipH), btn('Flip ⇅', acts.flipV),
+      btn('Zoom +', acts.zoomIn), btn('Zoom −', acts.zoomOut), UI.mirrorBtn, btn('Reset', acts.reset, 'on')
+    );
+    UI.box.append(UI.hd, UI.stage, UI.tools);
+    root.append(UI.touch, UI.box);
+    UI.host = host;
+    wireDrag();
+    wireStage();
+    wireTouch();
+  }
+  function wireDrag() {
+    let drag = null;
+    UI.hd.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      UI.hd.setPointerCapture(e.pointerId);
+      drag = { x: e.clientX, y: e.clientY, bx: UI.x, by: UI.y };
+      e.preventDefault();
+    });
+    UI.hd.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      UI.x = drag.bx + (e.clientX - drag.x) * UI.u; UI.y = drag.by + (e.clientY - drag.y) * UI.u;
+      place();
+    });
+    const end = () => { drag = null; };
+    UI.hd.addEventListener('pointerup', end);
+    UI.hd.addEventListener('pointercancel', end);
+  }
+  function wireStage() {
+    const ptrs = new Map();
+    let st = null;
+    const pts = () => [...ptrs.values()];
+    const dist = () => { const p = pts(); return Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y); };
+    const ang = () => { const p = pts(); return Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x); };
+    const begin = (e) => {
+      const o = vstate();
+      const p = pts()[0] || { x: e.clientX, y: e.clientY };
+      st = { x: p.x, y: p.y, cx: o ? o.v.cx : 0.5, cy: o ? o.v.cy : 0.5, d: ptrs.size > 1 ? dist() : 0, s: o ? o.v.s : 1, a: ptrs.size > 1 ? ang() : 0 };
+    };
+    UI.stage.addEventListener('pointerdown', (e) => {
+      if (!vstate()) return;
+      UI.stage.setPointerCapture(e.pointerId);
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      begin(e);
+      e.preventDefault();
+    });
+    UI.stage.addEventListener('pointermove', (e) => {
+      if (!ptrs.has(e.pointerId) || !st) return;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (ptrs.size >= 2) {
+        if (!st.d) { begin(e); return; }
+        let da = ((ang() - st.a) * 180) / Math.PI;
+        if (da > 180) da -= 360; if (da < -180) da += 360;
+        st.a = ang();
+        const k = dist() / st.d, s0 = st.s;
+        change((v) => { v.s = clamp(s0 * k, 1, 4); if (Math.abs(da) > 0.2) addAngle(v, da); });
+        return;
+      }
+      if (st.d) { begin(e); return; }
+      const sign = S.mirror ? -1 : 1, stx = st;
+      const dx = (e.clientX - stx.x) * UI.u, dy = (e.clientY - stx.y) * UI.u;
+      change((v, L) => {
+        const win = windowSize(L, v.s), k = UI.sw / win.w;
+        placeWindow(L, v, stx.cx * L.BW - (sign * dx) / k, stx.cy * L.BH - dy / k);
+      });
+    });
+    const up = (e) => {
+      if (!ptrs.delete(e.pointerId)) return;
+      begin(e);
+      emit(true);
+    };
+    UI.stage.addEventListener('pointerup', up);
+    UI.stage.addEventListener('pointercancel', up);
+    UI.stage.addEventListener('wheel', (e) => { e.preventDefault(); change((v) => { v.s = clamp(v.s * Math.exp(-e.deltaY * 0.0015), 1, 4); }); }, { passive: false });
+  }
+  function wireTouch() {
+    const ptrs = new Map();
+    let prev = null;
+    const vw = () => (window.visualViewport ? window.visualViewport.width : window.innerWidth) || 1;
+    const vh = () => (window.visualViewport ? window.visualViewport.height : window.innerHeight) || 1;
+    const snap = () => {
+      const p = [...ptrs.values()];
+      if (!p.length) return null;
+      const cx = p.reduce((a, b) => a + b.x, 0) / p.length, cy = p.reduce((a, b) => a + b.y, 0) / p.length;
+      return p.length > 1
+        ? { cx, cy, d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y), a: Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x), n: p.length }
+        : { cx, cy, d: 0, a: 0, n: 1 };
+    };
+    UI.touch.addEventListener('pointerdown', (e) => {
+      UI.touch.setPointerCapture(e.pointerId);
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      prev = snap();
+      e.preventDefault();
+    });
+    UI.touch.addEventListener('pointermove', (e) => {
+      if (!ptrs.has(e.pointerId)) return;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const now = snap();
+      if (prev && now && prev.n === now.n) {
+        let da = 0, sc = 1;
+        if (now.n > 1 && prev.d > 0) {
+          sc = now.d / prev.d;
+          da = ((now.a - prev.a) * 180) / Math.PI;
+          if (da > 180) da -= 360; if (da < -180) da += 360;
+        }
+        gesture((now.cx - prev.cx) / vw(), (now.cy - prev.cy) / vh(), sc, da);
+      }
+      prev = now;
+    });
+    const up = (e) => { if (ptrs.delete(e.pointerId)) { prev = snap(); emit(true); } };
+    UI.touch.addEventListener('pointerup', up);
+    UI.touch.addEventListener('pointercancel', up);
+  }
+
+  // Device pixels per page pixel: pages without a phone layout are scaled down and pinch-zoom scales them,
+  // so everything is sized in real screen pixels and the box looks the same on every page.
+  function unit() {
+    const vv = window.visualViewport;
+    const w = (vv && vv.width) || window.innerWidth || 1;
+    const sw = (screen && screen.width) || w;
+    return clamp(sw / w, 0.2, 6);
+  }
+  function stageAspect() {
+    const info = srcSize();
+    if (info && S.edit && S.edit.crop) {
+      const b = boxOf(info.sw, info.sh, S.edit), c = cropPx(b.BW, b.BH, S.edit);
+      return c.w / c.h;
+    }
+    const fr = frameRatio();
+    if (fr) return fr;
+    if (info) return S.edit && S.edit.rot % 180 ? info.sh / info.sw : info.sw / info.sh;
+    return 16 / 9;
+  }
+  function place() {
+    if (!UI.visible) return;
+    const vv = window.visualViewport, u = UI.u;
+    const VW = ((vv && vv.width) || window.innerWidth) * u, VH = ((vv && vv.height) || window.innerHeight) * u;
+    const bw = UI.box.offsetWidth, bh = UI.box.offsetHeight;
+    UI.x = clamp(UI.x, 0, Math.max(0, VW - bw)); UI.y = clamp(UI.y, 0, Math.max(0, VH - bh));
+    const ox = vv ? vv.offsetLeft : 0, oy = vv ? vv.offsetTop : 0;
+    UI.box.style.transform = 'translate(' + (ox + UI.x / u) + 'px,' + (oy + UI.y / u) + 'px) scale(' + (1 / u) + ')';
+  }
+  function drawStage() {
+    if (!UI.visible) return;
+    UI.u = unit();
+    const u = UI.u, vv = window.visualViewport;
+    const VW = ((vv && vv.width) || window.innerWidth) * u, VH = ((vv && vv.height) || window.innerHeight) * u;
+    const asp = clamp(stageAspect(), 0.25, 4);
+    let sw = Math.min([170, 230, 310][S.box.level], VW - 16), sh = sw / asp;
+    const maxH = VH * 0.42;
+    if (sh > maxH) { sh = maxH; sw = sh * asp; }
+    sw = Math.max(40, Math.round(sw)); sh = Math.max(40, Math.round(sh));
+    UI.sw = sw; UI.sh = sh;
+    const dpr = Math.min(2, window.devicePixelRatio || 1) * Math.min(1, u) ;
+    const W = Math.max(2, Math.round(sw * Math.max(1, dpr))), H = Math.max(2, Math.round(sh * Math.max(1, dpr)));
+    if (UI.stage.width !== W || UI.stage.height !== H) { UI.stage.width = W; UI.stage.height = H; }
+    UI.stage.style.width = sw + 'px'; UI.stage.style.height = sh + 'px';
+    UI.box.style.width = Math.max(sw, Math.min(160, VW - 16)) + 'px';
+    paint(UI.sctx, W, H);
+    UI.title.textContent = frameRatio() ? 'Site frame' : 'Preview';
+    UI.sizeBtn.textContent = ['S', 'M', 'L'][S.box.level];
+    UI.mirrorBtn.className = S.mirror ? 'on' : '';
+    place();
+  }
+  function syncUI() {
+    if (!inTop || !document.documentElement) return;
+    const wantBox = S.enabled && !!currentItem && S.box.show;
+    const wantTouch = S.enabled && !!currentItem && S.touch;
+    if (!UI.host) { if (!wantBox && !wantTouch) return; buildUI(); }
+    if (!UI.host.isConnected) document.documentElement.appendChild(UI.host);
+    UI.visible = wantBox;
+    UI.box.style.display = wantBox ? 'block' : 'none';
+    UI.touch.style.display = wantTouch ? 'block' : 'none';
+    if (wantBox) drawStage();
+  }
+  setInterval(() => { if (UI.visible) drawStage(); else if (UI.host && !UI.host.isConnected) syncUI(); }, 100);
+  if (window.visualViewport) { window.visualViewport.addEventListener('resize', place); window.visualViewport.addEventListener('scroll', place); }
+  window.addEventListener('resize', syncUI);
 
   readState();
   setInterval(readState, 300);
