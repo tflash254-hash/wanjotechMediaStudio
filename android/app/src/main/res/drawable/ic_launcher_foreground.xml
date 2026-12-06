@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- camera body -->
+    <path android:fillColor="#FFF4F1FF"
+        android:pathData="M30,38h10l3,-5h22l3,5h10a6,6 0 0,1 6,6v28a6,6 0 0,1 -6,6h-48a6,6 0 0,1 -6,-6v-28a6,6 0 0,1 6,-6z" />
+    <!-- lens ring -->
+    <path android:fillColor="#FF6B4DFF"
+        android:pathData="M54,58m-15,0a15,15 0 1,0 30,0a15,15 0 1,0 -30,0" />
+    <path android:fillColor="#FF1A1240"
+        android:pathData="M54,58m-10.5,0a10.5,10.5 0 1,0 21,0a10.5,10.5 0 1,0 -21,0" />
+    <path android:fillColor="#FF8F7BFF"
+        android:pathData="M54,58m-5.5,0a5.5,5.5 0 1,0 11,0a5.5,5.5 0 1,0 -11,0" />
+    <path android:fillColor="#CCFFFFFF"
+        android:pathData="M50.5,54.5m-2,0a2,2 0 1,0 4,0a2,2 0 1,0 -4,0" />
+    <!-- live dot -->
+    <path android:fillColor="#FF34D399"
+        android:pathData="M74,45m-3.2,0a3.2,3.2 0 1,0 6.4,0a3.2,3.2 0 1,0 -6.4,0" />
+</vector>

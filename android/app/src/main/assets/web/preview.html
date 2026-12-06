@@ -16,8 +16,16 @@ button:active{background:#262c44}button.on{background:var(--accent);border-color
 .off{opacity:.45;pointer-events:none}
 label.sl{display:flex;align-items:center;gap:10px;margin-top:12px}
 label.sl input{flex:1;accent-color:var(--accent)}label.sl span{min-width:44px;text-align:right;color:var(--muted)}
+body.compact{padding:0;overflow:hidden}
+body.compact #adjust{display:none}
+body.compact #screen{border:0;border-radius:0;aspect-ratio:auto;height:100vh}
+#mini{display:none}
+body.compact #mini{display:flex;position:absolute;bottom:4px;left:4px;gap:4px;z-index:2}
+body.compact #mini button{padding:4px 9px;font-size:13px;background:rgba(0,0,0,.6);border-radius:8px}
+#ratios.locked button{opacity:.4;pointer-events:none}
 </style></head><body>
-<div id="screen"><canvas id="cv"></canvas><div id="empty">Load photos or videos to get started</div></div>
+<div id="screen"><canvas id="cv"></canvas><div id="empty">Load photos or videos to get started</div>
+  <div id="mini"><button id="mL">&#8634;</button><button id="mR">&#8635;</button><button id="mReset">Reset</button></div></div>
 <div id="adjust" class="off">
   <div class="hint"><span>Drag to move &middot; pinch to resize</span><span id="info"></span></div>
   <div class="row">

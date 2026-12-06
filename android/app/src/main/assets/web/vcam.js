@@ -1,22 +1,24 @@
-// Wanjotech Media Studio: virtual camera for the in-app browser.
+// Watec VCamPro: virtual camera for the in-app browser.
 // Injected into every page (and frame) opened in the app's browser before the page's own scripts run.
 // It replaces navigator.mediaDevices.getUserMedia() for video with a <canvas> that draws the loaded
 // photo / video (with the resize / rotate adjustments), exposed as an ordinary camera video track.
-// The camera is openly named "Wanjotech Virtual Camera". The real microphone is still used for audio.
+// The cameras are openly named "Watec VCamPro (front)" and "Watec VCamPro (back)".
+// The real microphone is still used for audio.
 (() => {
   'use strict';
-  if (typeof VcamNative === 'undefined') return;                       // not the Wanjotech browser
+  if (typeof VcamNative === 'undefined') return;                       // not the Watec browser
   if (typeof MediaDevices === 'undefined' || !navigator.mediaDevices) return; // insecure (http) page: no camera API
   if (window.__wjVcam) return;
   Object.defineProperty(window, '__wjVcam', { value: true });
 
-  const LABEL = 'Wanjotech Virtual Camera';
+  const NAME = 'Watec VCamPro';
+  const labelOf = (facing) => NAME + (facing === 'environment' ? ' (back)' : ' (front)');
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const even = (v) => Math.round(v / 2) * 2;
 
   // ---- state, read from the app --------------------------------------------------------------------
-  const S = { enabled: false, mirror: false, fit: 'cover', loop: true, item: null, edit: null };
-  let raw = '';
+  const S = { enabled: false, mirror: false, fit: 'cover', loop: true, item: null, edit: null, nonce: 0 };
+  let lastRev = -1;
   function cleanEdit(e) {
     if (!e || typeof e !== 'object') return null;
     const n = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
@@ -31,52 +33,89 @@
     }
     return out;
   }
+  // Cheap check first: the app bumps a counter whenever anything changes, so the JSON is only
+  // fetched and parsed when it really changed.
   function readState() {
-    let s;
-    try { s = VcamNative.state(); } catch (_) { return; }
-    if (s === raw) return;
-    raw = s;
+    let rev;
+    try { rev = VcamNative.rev(); } catch (_) { return; }
+    if (rev === lastRev) return;
+    lastRev = rev;
     let d;
-    try { d = JSON.parse(s); } catch (_) { return; }
+    try { d = JSON.parse(VcamNative.state()); } catch (_) { return; }
     S.enabled = !!d.enabled;
     S.mirror = !!d.mirror;
     S.fit = d.fit === 'contain' ? 'contain' : 'cover';
     S.loop = d.loop !== false;
     S.edit = cleanEdit(d.edit);
-    setItem(d.enabled && d.item ? d.item : null);
+    const nonce = d.nonce || 0;
+    const force = nonce !== S.nonce;                       // "Refresh" in the app: reload the file
+    S.nonce = nonce;
+    setItem(d.enabled && d.item ? d.item : null, force);
   }
 
   // ---- current photo / video -------------------------------------------------------------------------
-  let source = null;   // { kind: 'image' | 'video', el }
+  let source = null;   // { kind: 'image' | 'bitmap' | 'video', el }
   let currentId = null;
+  let currentItem = null;
   let loadToken = 0;
+  let retries = 0;
+  let everShown = false;
 
   function dispose(src) {
-    if (src && src.kind === 'video') {
+    if (!src) return;
+    if (src.kind === 'video') {
       try { src.el.pause(); src.el.removeAttribute('src'); src.el.load(); } catch (_) { /* ignore */ }
+    } else if (src.kind === 'bitmap') {
+      try { src.el.close(); } catch (_) { /* ignore */ }
     }
   }
-  function setItem(item) {
-    if (!item) { loadToken++; dispose(source); source = null; currentId = null; return; }
-    if (item.id === currentId) { if (source && source.kind === 'video') source.el.loop = S.loop; return; }
+  function setItem(item, force) {
+    if (!item) { loadToken++; dispose(source); source = null; currentId = null; currentItem = null; return; }
+    if (item.id === currentId && !force) { if (source && source.kind === 'video') source.el.loop = S.loop; return; }
     currentId = item.id;
+    currentItem = item;
+    retries = 0;
+    load(item);
+  }
+  const bust = (url, token) => (/^https?:/.test(url) ? url + '?r=' + token : url);
+  function load(item) {
     const token = ++loadToken;
     const commit = (next) => {
       if (token !== loadToken) { dispose(next); return; }
       const old = source; source = next; dispose(old);   // keep the old picture until the new one is ready
+      everShown = true;
     };
     if (item.type === 'video') {
       const v = document.createElement('video');
       v.crossOrigin = 'anonymous';
       v.muted = true; v.playsInline = true; v.loop = S.loop; v.preload = 'auto';
       v.onloadeddata = () => { v.play().catch(() => {}); commit({ kind: 'video', el: v }); };
-      v.src = item.url;
+      v.onerror = () => { if (token === loadToken) setTimeout(() => retry(item, token), 800); };
+      v.src = bust(item.url, token);
     } else {
       const img = new Image();
       img.crossOrigin = 'anonymous';
-      img.onload = () => commit({ kind: 'image', el: img });
-      img.src = item.url;
+      img.decoding = 'async';
+      img.onload = async () => {
+        const big = Math.max(img.naturalWidth, img.naturalHeight);
+        if (big > 2400 && typeof createImageBitmap === 'function') {      // big photos: shrink once, draw fast forever
+          try {
+            const k = 2400 / big;
+            const bmp = await createImageBitmap(img, { resizeWidth: Math.round(img.naturalWidth * k), resizeHeight: Math.round(img.naturalHeight * k), resizeQuality: 'high' });
+            commit({ kind: 'bitmap', el: bmp });
+            return;
+          } catch (_) { /* fall back to the full-size image */ }
+        }
+        commit({ kind: 'image', el: img });
+      };
+      img.onerror = () => { if (token === loadToken) setTimeout(() => retry(item, token), 800); };
+      img.src = bust(item.url, token);
     }
+  }
+  function retry(item, token) {
+    if (token !== loadToken || retries >= 6) return;
+    retries++;
+    load(item);
   }
 
   function srcSize() {
@@ -84,11 +123,26 @@
     if (!el) return null;
     let sw, sh, ok;
     if (source.kind === 'video') { ok = el.readyState >= 2; sw = el.videoWidth; sh = el.videoHeight; }
+    else if (source.kind === 'bitmap') { ok = true; sw = el.width; sh = el.height; }
     else { ok = el.complete && el.naturalWidth > 0; sw = el.naturalWidth; sh = el.naturalHeight; }
     return ok && sw && sh ? { sw, sh } : null;
   }
 
-  // ---- edit maths (same as the extension) ------------------------------------------------------------
+  // Watchdog: if the picture ever goes missing, or a video stalls, bring it back by itself.
+  setInterval(() => {
+    if (!S.enabled || !currentItem) return;
+    if (!source || !srcSize()) {
+      if (source && source.kind === 'video' && !source.el.error) return;     // still buffering
+      if (retries < 20) { retries++; load(currentItem); }
+    } else if (source.kind === 'video' && source.el.paused) {
+      source.el.play().catch(() => {});
+    }
+  }, 1500);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && source && source.kind === 'video') source.el.play().catch(() => {});
+  });
+
+  // ---- edit maths (same as the app's preview) --------------------------------------------------------
   function boxOf(sw, sh, e) {
     const th = (((e ? e.rot : 0) + (e ? e.angle : 0)) * Math.PI) / 180;
     const c = Math.abs(Math.cos(th)), s = Math.abs(Math.sin(th));
@@ -105,9 +159,11 @@
     return { x: cr.x + (cr.w - w) / 2, y: cr.y + (cr.h - h) / 2, w, h };
   }
 
-  // The box the site shows the camera in, so a square box gets a square picture.
+  // The box the site shows the camera in. It is reported to the app so the floating preview box can
+  // take exactly the same shape, and a square box gets a square picture.
   const ours = new WeakSet();
   let siteRatio = 0;
+  let reported = 0;
   function senseSite() {
     let best = null;
     document.querySelectorAll('video').forEach((v) => {
@@ -117,7 +173,13 @@
       if (r.width < 48 || r.height < 48) return;
       if (!best || r.width * r.height > best.width * best.height) best = r;
     });
-    if (best) siteRatio = Math.round((best.width / best.height) * 100) / 100;
+    if (best) {
+      siteRatio = Math.round((best.width / best.height) * 100) / 100;
+      if (Math.abs(siteRatio - reported) > 0.01) {
+        reported = siteRatio;
+        try { VcamNative.siteBox(best.width, best.height); } catch (_) { /* older app */ }
+      }
+    }
   }
 
   function drawPlaceholder(ctx, W, H) {
@@ -126,7 +188,7 @@
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#8b93a7'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.font = '600 ' + Math.round(Math.min(H, W) * 0.06) + 'px system-ui, sans-serif';
-    ctx.fillText(LABEL, W / 2, H / 2 - H * 0.03);
+    ctx.fillText(NAME, W / 2, H / 2 - H * 0.03);
     ctx.font = Math.round(Math.min(H, W) * 0.035) + 'px system-ui, sans-serif';
     ctx.fillText('Load a photo or video in the app', W / 2, H / 2 + H * 0.05);
   }
@@ -143,9 +205,14 @@
   }
 
   function paint(ctx, W, H) {
-    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
     const info = srcSize();
-    if (!info) { if (!source) drawPlaceholder(ctx, W, H); return; }
+    if (!info) {
+      // While a file is loading (or reloading) keep the last frame instead of flashing anything else.
+      if (!currentItem) drawPlaceholder(ctx, W, H);
+      else if (!everShown) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); }
+      return;
+    }
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
     const e = S.edit, { sw, sh } = info;
     const { th, BW, BH } = boxOf(sw, sh, e);
     const cr = zoomWindow(cropPx(BW, BH, e), e && e.zoom);
@@ -167,7 +234,7 @@
     ctx.restore();
   }
 
-  // ---- the virtual camera stream -----------------------------------------------------------------------
+  // ---- the virtual camera streams (front and back) ----------------------------------------------------
   function hash64(str) {
     let out = '';
     for (let r = 0; r < 8; r++) {
@@ -178,13 +245,30 @@
     }
     return out;
   }
-  const deviceId = () => hash64('wanjotech-vcam|' + location.origin);
-  const groupId = () => hash64('wanjotech-vcam-group|' + location.origin);
+  const deviceId = (facing) => hash64('watec-vcampro|' + facing + '|' + location.origin);
+  const groupId = (facing) => hash64('watec-vcampro-group|' + facing + '|' + location.origin);
 
   function numOf(c) {
     if (typeof c === 'number') return c;
     if (c && typeof c === 'object') for (const k of ['exact', 'ideal', 'max', 'min']) if (typeof c[k] === 'number') return c[k];
     return undefined;
+  }
+  function strOf(c) {
+    if (typeof c === 'string') return c;
+    if (Array.isArray(c)) return strOf(c[0]);
+    if (c && typeof c === 'object') return strOf(c.exact !== undefined ? c.exact : c.ideal);
+    return undefined;
+  }
+  // Which camera did the page ask for? A chosen camera id wins, then facingMode. Default: front.
+  function facingFrom(vc) {
+    if (vc && typeof vc === 'object') {
+      const id = strOf(vc.deviceId);
+      if (id === deviceId('environment')) return 'environment';
+      if (id === deviceId('user')) return 'user';
+      const f = strOf(vc.facingMode);
+      if (f === 'environment') return 'environment';
+    }
+    return 'user';
   }
   function pickSize(vc) {
     let w = 1280, h = 720, fps = 30, ratio = 0;
@@ -198,46 +282,51 @@
     }
     return { w: clamp(even(w), 160, 3840), h: clamp(even(h), 120, 2160), fps, ratio };
   }
-  const capabilities = (d) => ({
-    aspectRatio: { min: 0.001, max: 10 }, deviceId: deviceId(), facingMode: ['user'],
-    frameRate: { min: 1, max: 60 }, groupId: groupId(), height: { min: 1, max: d.h }, width: { min: 1, max: d.w }
+  const capabilities = (d, facing) => ({
+    aspectRatio: { min: 0.001, max: 10 }, deviceId: deviceId(facing), facingMode: [facing],
+    frameRate: { min: 1, max: 60 }, groupId: groupId(facing), height: { min: 1, max: d.h }, width: { min: 1, max: d.w }
   });
-  function decorate(track, d, fps) {
+  function decorate(track, d, fps, facing) {
     ours.add(track);
-    Object.defineProperty(track, 'label', { get: () => LABEL, configurable: true });
+    Object.defineProperty(track, 'label', { get: () => labelOf(facing), configurable: true });
     track.getSettings = () => ({
-      aspectRatio: d.w / d.h, deviceId: deviceId(), facingMode: 'user', frameRate: fps,
-      groupId: groupId(), height: d.h, resizeMode: 'none', width: d.w
+      aspectRatio: d.w / d.h, deviceId: deviceId(facing), facingMode: facing, frameRate: fps,
+      groupId: groupId(facing), height: d.h, resizeMode: 'none', width: d.w
     });
-    track.getCapabilities = () => capabilities(d);
+    track.getCapabilities = () => capabilities(d, facing);
   }
 
   function createVirtualStream(vc) {
     const req = pickSize(vc);
+    const facing = facingFrom(vc);
     const dims = { w: req.w, h: req.h };
     const canvas = document.createElement('canvas');
     canvas.width = dims.w; canvas.height = dims.h;
     const ctx = canvas.getContext('2d', { alpha: false });
-    const frame = () => {
+    let tick = 0;
+    const frame = (force) => {
+      // A still photo only needs a refresh about 15 times a second; videos run at the requested rate.
+      if (!force && source && source.kind !== 'video' && (tick++ % Math.max(1, Math.round(req.fps / 15))) !== 0) return;
       const asp = clamp(aspectFor(req), 0.25, 4);
       const h = req.h, w = clamp(even(h * asp), 160, 3840);
       if (w !== canvas.width || h !== canvas.height) { canvas.width = w; canvas.height = h; }
       dims.w = canvas.width; dims.h = canvas.height;
       paint(ctx, canvas.width, canvas.height);
     };
-    frame();
+    frame(true);
     const stream = canvas.captureStream(req.fps);
     const track = stream.getVideoTracks()[0];
-    decorate(track, dims, req.fps);
+    decorate(track, dims, req.fps, facing);
     const timer = setInterval(frame, Math.round(1000 / req.fps));
     const sensor = setInterval(senseSite, 500);
+    if (req.ratio && !siteRatio) { try { VcamNative.siteBox(req.ratio * 100, 100); } catch (_) { /* ignore */ } }
     let finished = false;
     const finish = () => { if (finished) return; finished = true; clearInterval(timer); clearInterval(sensor); };
     const origStop = track.stop;
     track.stop = function () { origStop.call(track); finish(); };
     track.addEventListener('ended', finish);
     const origClone = track.clone;
-    track.clone = function () { const c = origClone.call(track); decorate(c, dims, req.fps); return c; };
+    track.clone = function () { const c = origClone.call(track); decorate(c, dims, req.fps, facing); return c; };
     return stream;
   }
 
@@ -252,7 +341,7 @@
   function wait(cond, ms) {
     return new Promise((resolve) => {
       const t0 = Date.now();
-      const tick = () => { readState(); if (cond() || Date.now() - t0 > ms) resolve(); else setTimeout(tick, 50); };
+      const tick = () => { readState(); if (cond() || Date.now() - t0 > ms) resolve(); else setTimeout(tick, 40); };
       tick();
     });
   }
@@ -260,7 +349,7 @@
   async function getUserMedia(constraints) {
     readState();
     if (!constraints || !constraints.video || !S.enabled) return origGUM.call(this, constraints);
-    await wait(ready, 5000);
+    await wait(ready, 6000);
     let audioTracks = [];
     if (constraints.audio) {                       // the virtual camera has no sound: use the real microphone
       const a = await origGUM.call(this, { audio: constraints.audio });
@@ -270,15 +359,15 @@
     return new MediaStream([...video.getVideoTracks(), ...audioTracks]);
   }
 
-  function fakeDevice() {
+  function fakeDevice(facing) {
     const base = typeof InputDeviceInfo !== 'undefined' ? InputDeviceInfo.prototype : MediaDeviceInfo.prototype;
     const dev = Object.create(base);
-    const id = deviceId(), gid = groupId();
+    const id = deviceId(facing), gid = groupId(facing), label = labelOf(facing);
     const own = (value) => ({ value, enumerable: true });
     Object.defineProperties(dev, {
-      deviceId: own(id), kind: own('videoinput'), label: own(LABEL), groupId: own(gid),
-      toJSON: { value: () => ({ deviceId: id, kind: 'videoinput', label: LABEL, groupId: gid }) },
-      getCapabilities: { value: () => capabilities({ w: 1280, h: 720 }) }
+      deviceId: own(id), kind: own('videoinput'), label: own(label), groupId: own(gid),
+      toJSON: { value: () => ({ deviceId: id, kind: 'videoinput', label, groupId: gid }) },
+      getCapabilities: { value: () => capabilities({ w: 1280, h: 720 }, facing) }
     });
     return dev;
   }
@@ -286,7 +375,8 @@
     const list = await origEnumerate.call(this);
     readState();
     if (!S.enabled) return list;
-    return list.filter((d) => d.kind !== 'videoinput').concat([fakeDevice()]);  // the virtual camera is the only camera
+    // The virtual cameras are the only cameras: one acting as front, one as back.
+    return list.filter((d) => d.kind !== 'videoinput').concat([fakeDevice('user'), fakeDevice('environment')]);
   }
 
   const define = (obj, name, fn) =>
@@ -302,5 +392,5 @@
   });
 
   readState();
-  setInterval(readState, 250);
+  setInterval(readState, 300);
 })();

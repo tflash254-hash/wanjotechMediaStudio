@@ -9,19 +9,29 @@ import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
 import java.io.InputStream
 
-/** Exposed to every site opened in the browser: it can only read the camera state. */
-class SiteBridge(private val state: VcamState) {
+/** Exposed to every site opened in the browser: it can read the camera state and report the size of its camera box. */
+class SiteBridge(private val state: VcamState, private val post: (() -> Unit) -> Unit) {
     @JavascriptInterface
     fun state(): String = state.json
+
+    @JavascriptInterface
+    fun rev(): Int = state.rev
+
+    @JavascriptInterface
+    fun siteBox(w: Double, h: Double) { post { state.reportSite(w, h) } }
 }
 
-/** Exposed to the app's own preview page only. */
-class PreviewBridge(private val state: VcamState, private val post: (() -> Unit) -> Unit) {
+/** Exposed to the app's own preview pages only. */
+class PreviewBridge(
+    private val state: VcamState,
+    private val post: (() -> Unit) -> Unit,
+    private val ready: () -> Unit
+) {
     @JavascriptInterface
     fun onEdit(id: String, json: String) { post { state.setEdit(id, json) } }
 
     @JavascriptInterface
-    fun previewReady() { post { state.previewReady = true } }
+    fun previewReady() { post { ready() } }
 }
 
 private fun cors(extra: Map<String, String> = emptyMap()): MutableMap<String, String> {

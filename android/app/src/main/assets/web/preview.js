@@ -8,7 +8,10 @@
   const ui = { box: $('adjust'), size: $('size'), sizeV: $('sizeV'), angle: $('angle'), angleV: $('angleV'), ratios: $('ratios'), info: $('info') };
   const native = () => (typeof VcamNative !== 'undefined' ? VcamNative : null);
 
-  let opts = { mirror: false, fit: 'cover' };
+  const compact = /compact/.test(location.search);
+  if (compact) document.body.classList.add('compact');
+  const clampN = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  let opts = { mirror: false, fit: 'cover', frame: 0 };
   let adj = null, raf = 0, writeTimer = 0, token = 0;
 
   function stop() { cancelAnimationFrame(raf); if (adj && adj.media && adj.media.pause) adj.media.pause(); adj = null; }
@@ -31,6 +34,7 @@
   const redraw = () => { if (adj && adj.type !== 'video') draw(); };
 
   function relayout() {
+    if (opts.frame) adj.v.rv = opts.frame;          // match the website's camera frame exactly
     adj.L = E.layout(adj.v, adj.sw, adj.sh);
     adj.edit = E.buildEdit(adj.v, adj.L);
   }
@@ -56,6 +60,7 @@
     ui.angle.value = v.angle; ui.angleV.textContent = (+v.angle).toFixed(1).replace(/\.0$/, '') + '°';
     const key = v.rv ? (E.snapRatio(v.rv) || 'site') : 'free';
     ui.ratios.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.r === key));
+    ui.ratios.classList.toggle('locked', !!opts.frame);
     ui.info.textContent = adj.edit ? 'Adjusted' : 'Original';
   }
 
@@ -84,6 +89,33 @@
 
   function options(o) { opts = Object.assign(opts, o); screen.classList.toggle('mirror', !!opts.mirror); redraw(); }
 
+  // Make the picture exactly the shape of the website's camera box (0 = free shape).
+  function frame(r) {
+    r = +r || 0;
+    if (Math.abs(r - opts.frame) < 0.005) return;
+    opts.frame = r;
+    if (!adj || !adj.v) return;
+    if (r) { adj.v.rv = r; adj.v.cx = 0.5; adj.v.cy = 0.5; } else adj.v.rv = 0;
+    relayout(); redraw(); sync();
+  }
+
+  // Add a rotation in degrees: whole turns go to 90-degree steps, the rest to the fine angle (-45..45).
+  function addAngle(v, deg) {
+    const t = v.rot + v.angle + deg, r = Math.round(t / 90) * 90;
+    v.rot = ((r % 360) + 360) % 360;
+    v.angle = Math.round((t - r) * 10) / 10;
+  }
+
+  // Touch gestures from over the website (done natively): move as a fraction of the screen, scale, twist.
+  function gesture(fx, fy, scale, angle) {
+    if (!adj || !adj.v) return;
+    if ((scale && scale !== 1) || angle) change((v) => { if (scale) v.s = clampN(v.s * scale, 1, 4); if (angle) addAngle(v, angle); });
+    if (fx || fy) {
+      const L = adj.L, win = E.windowSize(L, adj.v.s), sign = opts.mirror ? -1 : 1;
+      change((v) => E.placeWindow(L, v, v.cx * L.BW - sign * fx * win.w, v.cy * L.BH - fy * win.h));
+    }
+  }
+
   // buttons and sliders
   $('rotR').onclick = () => change((v) => { v.rot = (v.rot + 90) % 360; const x = v.cx; v.cx = 1 - v.cy; v.cy = x; }, true);
   $('rotL').onclick = () => change((v) => { v.rot = (v.rot + 270) % 360; const x = v.cx; v.cx = v.cy; v.cy = 1 - x; }, true);
@@ -97,26 +129,35 @@
   ui.angle.ondblclick = () => change((v) => { v.angle = 0; }, true);
   ui.ratios.onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return;
+    if (opts.frame) return;
     change((v) => { v.rv = b.dataset.r === 'free' ? 0 : (E.RATIOS[b.dataset.r] || 0); v.cx = 0.5; v.cy = 0.5; }, true);
   };
+
+  $('mL').onclick = () => $('rotL').onclick();
+  $('mR').onclick = () => $('rotR').onclick();
+  $('mReset').onclick = () => $('reset').onclick();
 
   // touch / mouse: one pointer moves the picture, two pointers pinch to resize, wheel resizes
   const ptrs = new Map();
   let start = null;
   const dist = () => { const p = [...ptrs.values()]; return Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y); };
+  const ang = () => { const p = [...ptrs.values()]; return Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x); };
   screen.addEventListener('pointerdown', (e) => {
-    if (!adj || !adj.v) return;
+    if (!adj || !adj.v || e.target.closest('#mini')) return;
     screen.setPointerCapture(e.pointerId);
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    start = { x: e.clientX, y: e.clientY, cx: adj.v.cx, cy: adj.v.cy, d: ptrs.size === 2 ? dist() : 0, s: adj.v.s };
+    start = { x: e.clientX, y: e.clientY, cx: adj.v.cx, cy: adj.v.cy, d: ptrs.size === 2 ? dist() : 0, s: adj.v.s, a: ptrs.size === 2 ? ang() : 0 };
     e.preventDefault();
   });
   screen.addEventListener('pointermove', (e) => {
     if (!ptrs.has(e.pointerId) || !adj || !adj.v || !adj.shown) return;
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (ptrs.size >= 2) {
-      if (!start.d) { start.d = dist(); start.s = adj.v.s; return; }
-      change((v) => { v.s = Math.min(4, Math.max(1, start.s * dist() / start.d)); });
+      if (!start.d) { start.d = dist(); start.s = adj.v.s; start.a = ang(); return; }
+      let da = ((ang() - start.a) * 180) / Math.PI;
+      if (da > 180) da -= 360; if (da < -180) da += 360;
+      start.a = ang();
+      change((v) => { v.s = Math.min(4, Math.max(1, start.s * dist() / start.d)); if (Math.abs(da) > 0.2) addAngle(v, da); });
       return;
     }
     if (start.d) { start = { x: e.clientX, y: e.clientY, cx: adj.v.cx, cy: adj.v.cy, d: 0, s: adj.v.s }; return; }
@@ -139,6 +180,6 @@
     change((v) => { v.s = Math.min(4, Math.max(1, v.s * Math.exp(-e.deltaY * 0.0015))); });
   }, { passive: false });
 
-  window.preview = { show, options };
+  window.preview = { show, options, frame, gesture };
   window.addEventListener('load', () => { if (native()) native().previewReady(); });
 })();
