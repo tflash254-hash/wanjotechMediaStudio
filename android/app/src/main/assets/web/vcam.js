@@ -165,6 +165,7 @@
   // Redraw everything now and restart anything that stopped while the page was hidden.
   function kick() {
     lastRev = -1; readState();
+    if (S.enabled && currentItem) { retries = 0; load(currentItem); }   // fetch the file again: the old picture may have been dropped
     if (source && source.kind === 'video') source.el.play().catch(() => {});
     framers.forEach((f) => { try { f(true); } catch (_) { /* ignore */ } });
     wakeVideos(true);
@@ -350,7 +351,7 @@
     const dims = { w: req.w, h: req.h };
     const canvas = document.createElement('canvas');
     canvas.width = dims.w; canvas.height = dims.h;
-    const ctx = canvas.getContext('2d', { alpha: false });
+    const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
     let tick = 0, track = null, manual = false;
     const frame = (force) => {
       // A still photo only needs a refresh about 15 times a second; videos run at the requested rate.
@@ -614,7 +615,7 @@
     UI.sizeBtn = btn('M', acts.size);
     UI.hd.append(UI.title, btn('↻', acts.refresh), UI.sizeBtn, btn('✕', acts.close));
     UI.stage = mk('canvas', 'stage');
-    UI.sctx = UI.stage.getContext('2d', { alpha: false });
+    UI.sctx = UI.stage.getContext('2d', { alpha: false, willReadFrequently: true });
     UI.tools = mk('div', 'tools');
     UI.mirrorBtn = btn('Mirror', acts.mirror);
     UI.tools.append(
