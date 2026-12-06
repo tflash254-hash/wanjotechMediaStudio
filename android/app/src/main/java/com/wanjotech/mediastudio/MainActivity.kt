@@ -251,12 +251,12 @@ class Holder(
                     if (request.url.host == "vcam.local") serveVcam(activity, state, request, allowApp = false) else null
 
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                    address = url
+                    this@Holder.address = url
                     if (!earlyScript) view.evaluateJavascript(script, null)   // older WebView: inject as soon as the page starts
                 }
             }
             webChromeClient = object : WebChromeClient() {
-                override fun onProgressChanged(view: WebView, newProgress: Int) { progress = newProgress }
+                override fun onProgressChanged(view: WebView, newProgress: Int) { this@Holder.progress = newProgress }
 
                 override fun onPermissionRequest(request: PermissionRequest) {
                     // Only the microphone is ever allowed. The real camera is never opened by this app.
