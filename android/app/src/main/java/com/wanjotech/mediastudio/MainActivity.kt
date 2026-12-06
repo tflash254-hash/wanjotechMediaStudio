@@ -284,6 +284,26 @@ class Holder(
     }
 }
 
+/** e.g. "infinix503h.cam": this phone's make and model, so the app is easy to spot on a home screen. */
+private fun deviceTag(): String {
+    val make = android.os.Build.MANUFACTURER.orEmpty().lowercase().filter { it.isLetterOrDigit() }
+    val model = android.os.Build.MODEL.orEmpty().lowercase().filter { it.isLetterOrDigit() }
+    val base = if (model.startsWith(make)) model else make + model
+    return (base.ifEmpty { "phone" }) + ".cam"
+}
+
+private fun pinShortcut(ctx: Context, label: String) {
+    runCatching {
+        if (!androidx.core.content.pm.ShortcutManagerCompat.isRequestPinShortcutSupported(ctx)) return
+        val launch = Intent(ctx, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
+        val info = androidx.core.content.pm.ShortcutInfoCompat.Builder(ctx, "watec-" + label)
+            .setShortLabel(label).setLongLabel(label)
+            .setIcon(androidx.core.graphics.drawable.IconCompat.createWithResource(ctx, R.mipmap.ic_launcher))
+            .setIntent(launch).build()
+        androidx.core.content.pm.ShortcutManagerCompat.requestPinShortcut(ctx, info, null)
+    }
+}
+
 private fun versionName(ctx: Context): String = runCatching {
     ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
 }.getOrNull() ?: ""
@@ -341,7 +361,7 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text("Watec VCamPro  v$version", color = Color.White, fontSize = 19.sp)
-                Text("Virtual camera for the built-in browser", color = Color.LightGray, fontSize = 12.sp)
+                Text(deviceTag() + "  \u00B7  build " + android.os.Build.DISPLAY, color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
             }
             if (holder.browsed) {
                 OutlinedButton(onClick = onOpenBrowser) { Text("Return to page", fontSize = 12.sp) }
@@ -393,7 +413,8 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = false, onClick = { pinShortcut(context, deviceTag()) }, label = { Text("Pin " + deviceTag()) })
             FilterChip(selected = state.mirror, onClick = { state.changeMirror(!state.mirror) }, label = { Text("Mirror") })
             FilterChip(selected = !state.fitCover, onClick = { state.changeFit(!state.fitCover) }, label = { Text("Whole image") })
             FilterChip(selected = state.loop, onClick = { state.changeLoop(!state.loop) }, label = { Text("Loop videos") })
