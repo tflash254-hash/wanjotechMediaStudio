@@ -360,7 +360,7 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
             Icon(Icons.Default.CameraAlt, null, tint = Color(0xFF9877FF), modifier = Modifier.size(30.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text("Watec VCamPro  v$version", color = Color.White, fontSize = 19.sp)
+                Text("Camera  v$version", color = Color.White, fontSize = 19.sp)
                 Text(deviceTag() + "  \u00B7  build " + android.os.Build.DISPLAY, color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
             }
             if (holder.browsed) {
