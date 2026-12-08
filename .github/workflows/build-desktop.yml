@@ -1,0 +1,37 @@
+name: Build Windows app
+
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/build-desktop.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: pip install -r requirements.txt
+      - name: Build exe
+        run: pyinstaller --noconfirm --onefile --windowed --name WatecVCamPro --collect-all pyvirtualcam main.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WatecVCamPro-windows
+          path: desktop/dist/WatecVCamPro.exe
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete desktop-latest --yes --cleanup-tag || true
+          gh release create desktop-latest dist/WatecVCamPro.exe --title "Watec VCamPro for Windows (latest)" --notes "Watec VCamPro desktop v1.0.0. Download WatecVCamPro.exe. Needs OBS Studio (OBS Virtual Camera) installed once." --target "${{ github.sha }}"
