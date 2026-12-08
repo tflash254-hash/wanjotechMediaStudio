@@ -22,7 +22,7 @@ jobs:
       - name: Install
         run: pip install -r requirements.txt
       - name: Build exe
-        run: pyinstaller --noconfirm --onefile --windowed --name WatecVCamPro --collect-all pyvirtualcam main.py
+        run: pyinstaller --noconfirm --onefile --windowed --name WatecVCamPro --add-data "filters;filters" main.py
       - uses: actions/upload-artifact@v4
         with:
           name: WatecVCamPro-windows
@@ -34,4 +34,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete desktop-latest --yes --cleanup-tag || true
-          gh release create desktop-latest dist/WatecVCamPro.exe --title "Watec VCamPro for Windows (latest)" --notes "Watec VCamPro desktop v1.0.0. Download WatecVCamPro.exe. Needs OBS Studio (OBS Virtual Camera) installed once." --target "${{ github.sha }}"
+          gh release create desktop-latest dist/WatecVCamPro.exe --title "Watec VCamPro for Windows (latest)" --notes "Watec VCamPro desktop v1.1.0. Download WatecVCamPro.exe. It adds its own camera called Watec VCamPro (no OBS needed)." --target "${{ github.sha }}"

@@ -11,9 +11,10 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 import core
+import vcam_driver
 from stream import Streamer
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 NAME = "Watec VCamPro"
 SIZES = {"1280x720 (HD)": (1280, 720), "1920x1080 (Full HD)": (1920, 1080), "640x480": (640, 480),
          "720x1280 (portrait)": (720, 1280)}
@@ -138,6 +139,10 @@ class Window(QMainWindow):
         self.status = QLabel("Virtual camera is OFF")
         self.status.setWordWrap(True)
         col.addWidget(self.status)
+        self.install_btn = QPushButton("Install the Watec VCamPro camera (one time)")
+        self.install_btn.clicked.connect(self.install_camera)
+        self.install_btn.setVisible(not vcam_driver.is_installed())
+        col.addWidget(self.install_btn)
         self.go = QPushButton("Start streaming")
         self.go.setMinimumHeight(44)
         self.go.clicked.connect(self.toggle)
@@ -235,6 +240,8 @@ class Window(QMainWindow):
         if not self.lib.items:
             QMessageBox.information(self, NAME, "Load a photo or video first.")
             return
+        if not vcam_driver.is_installed() and not self.install_camera():
+            return
         self.out_size = SIZES[self.size_box.currentText()]
         self.lib.size = self.size_box.currentText()
         self.lib.save()
@@ -242,6 +249,25 @@ class Window(QMainWindow):
             self.go.setText("Stop streaming")
         else:
             QMessageBox.warning(self, NAME, self.streamer.error or "Could not start the virtual camera.")
+
+    def install_camera(self):
+        ok = QMessageBox.question(
+            self, NAME,
+            "This adds a camera called \"%s\" to Windows so browsers and apps can use it.\n\n"
+            "Windows will ask for administrator permission once. Continue?" % vcam_driver.CAMERA_NAME)
+        if ok != QMessageBox.Yes:
+            return False
+        self.status.setText("Installing the camera...")
+        QApplication.processEvents()
+        done = vcam_driver.install()
+        self.install_btn.setVisible(not done)
+        if done:
+            QMessageBox.information(self, NAME, "Done. Restart your browser, then it will list \"%s\" as a camera."
+                                    % vcam_driver.CAMERA_NAME)
+        else:
+            QMessageBox.warning(self, NAME, "The camera was not installed (permission was refused or it failed). "
+                                "Try again and choose Yes on the Windows prompt.")
+        return done
 
     def _src(self, it):
         return self.streamer.latest if self.streamer.running else it.frame(self.lib.loop)
