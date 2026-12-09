@@ -47,6 +47,11 @@
     ctx.rect(dx, dy, dw, dh);
     ctx.clip();
     ctx.imageSmoothingQuality = 'high';
+    if (e && e.off) {                                 // free move: slide / shrink the whole picture inside the frame
+      ctx.translate(dx + dw / 2 + e.off.x * dw, dy + dh / 2 + e.off.y * dh);
+      ctx.scale(e.off.z, e.off.z);
+      ctx.translate(-(dx + dw / 2), -(dy + dh / 2));
+    }
     ctx.translate(x, y);
     ctx.scale(w / cr.w, h / cr.h);
     ctx.translate(-cr.x, -cr.y);
@@ -124,20 +129,24 @@
     const r4 = (n) => Math.round(n * 10000) / 10000;
     const crop = { x: (v.cx * L.BW - w / 2) / L.BW, y: (v.cy * L.BH - h / 2) / L.BH, w: w / L.BW, h: h / L.BH };
     const full = crop.x < 0.002 && crop.y < 0.002 && crop.w > 0.998 && crop.h > 0.998;
-    const plain = v.rot === 0 && Math.abs(v.angle) < 0.05 && !v.fx && !v.fy && v.s <= 1.001 && !v.rv;
+    const off = v.off || { x: 0, y: 0, z: 1 };
+    const moved = Math.abs(off.x) > 0.001 || Math.abs(off.y) > 0.001 || Math.abs(off.z - 1) > 0.001;
+    const plain = v.rot === 0 && Math.abs(v.angle) < 0.05 && !v.fx && !v.fy && v.s <= 1.001 && !v.rv && !moved;
     if (full && plain) return null;
     return {
       rot: v.rot, angle: Math.round(v.angle * 10) / 10, zoom: 1, fx: !!v.fx, fy: !!v.fy,
       crop: full ? null : { x: r4(crop.x), y: r4(crop.y), w: r4(crop.w), h: r4(crop.h) },
       ratio: v.rv ? (snapRatio(v.rv) || 'site') : 'free',
-      view: { s: Math.round(v.s * 1000) / 1000, cx: r4(v.cx), cy: r4(v.cy), rv: v.rv ? r4(v.rv) : 0 }
+      view: { s: Math.round(v.s * 1000) / 1000, cx: r4(v.cx), cy: r4(v.cy), rv: v.rv ? r4(v.rv) : 0 },
+      off: moved ? { x: r4(off.x), y: r4(off.y), z: r4(off.z) } : undefined
     };
   }
 
   // Stored edit -> view (also understands edits saved by the older editor).
   function viewFromEdit(e, sw, sh) {
-    const v = { rot: 0, angle: 0, fx: false, fy: false, rv: 0, s: 1, cx: 0.5, cy: 0.5 };
+    const v = { rot: 0, angle: 0, fx: false, fy: false, rv: 0, s: 1, cx: 0.5, cy: 0.5, off: { x: 0, y: 0, z: 1 } };
     if (!e) return v;
+    if (e.off) v.off = { x: e.off.x || 0, y: e.off.y || 0, z: e.off.z || 1 };
     v.rot = e.rot || 0; v.angle = e.angle || 0; v.fx = !!e.fx; v.fy = !!e.fy;
     if (e.view) {
       v.rv = e.view.rv || 0; v.s = clamp(e.view.s || 1, 1, 4); v.cx = e.view.cx; v.cy = e.view.cy;

@@ -17,6 +17,8 @@ import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -56,6 +58,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -67,6 +70,8 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -84,6 +89,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -113,6 +119,21 @@ private val Bg = Color(0xFF0B0D18)
 private val Panel = Color(0xFF191D2D)
 private val Live = Color(0xFF34D399)
 private const val HOME_URL = "https://www.google.com"
+
+private val SITES = listOf(
+    "Google" to "https://www.google.com",
+    "Facebook" to "https://m.facebook.com",
+    "Instagram" to "https://www.instagram.com",
+    "TikTok" to "https://www.tiktok.com",
+    "WhatsApp Web" to "https://web.whatsapp.com",
+    "Telegram Web" to "https://web.telegram.org",
+    "X (Twitter)" to "https://x.com",
+    "Snapchat" to "https://web.snapchat.com",
+    "Google Meet" to "https://meet.google.com",
+    "Zoom (web)" to "https://zoom.us/wc",
+    "YouTube" to "https://m.youtube.com",
+    "Camera test" to "https://webcamtests.com"
+)
 
 class MainActivity : ComponentActivity() {
     private lateinit var state: VcamState
@@ -174,8 +195,22 @@ class Holder(
     var address by mutableStateOf("")
 
     val studio: WebView by lazy { makePreview(compact = false) { studioReady = true } }
-    private var browserCreated = false
-    val browser: WebView by lazy { browserCreated = true; makeBrowser() }
+    private var browserView: WebView? = null
+    private val browserCreated get() = browserView != null
+    var browserGen by mutableIntStateOf(0)
+    val browser: WebView get() = browserView ?: makeBrowser().also { browserView = it }
+
+    // My sites (added from the page you are on), kept as "name|url" lines.
+    var mySites by mutableStateOf(browserPrefs.getString("mySites", "")!!.lines().filter { it.contains("|") })
+    fun addSite(name: String, url: String) {
+        if (!url.startsWith("http") || mySites.any { it.substringAfter("|") == url }) return
+        mySites = mySites + (name.replace("|", " ").ifBlank { url } + "|" + url)
+        browserPrefs.edit().putString("mySites", mySites.joinToString("\n")).apply()
+    }
+    fun removeSite(line: String) {
+        mySites = mySites - line
+        browserPrefs.edit().putString("mySites", mySites.joinToString("\n")).apply()
+    }
 
     fun warmUp() {
         browser
@@ -243,6 +278,15 @@ class Holder(
         return WebView(activity).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.useWideViewPort = true
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            // Present as a normal phone Chrome: sites like Facebook send a broken page to a "WebView".
+            settings.userAgentString = WebSettings.getDefaultUserAgent(activity)
+                .replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "")
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             settings.mediaPlaybackRequiresUserGesture = false
             settings.allowFileAccess = false
             settings.cacheMode = WebSettings.LOAD_DEFAULT
@@ -258,7 +302,18 @@ class Holder(
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                     if (request.url.host == "vcam.local") serveVcam(activity, state, request, allowApp = false) else null
 
-                override fun onPageFinished(view: WebView, url: String) { saveUrl(url) }
+                override fun onPageFinished(view: WebView, url: String) { saveUrl(url); CookieManager.getInstance().flush() }
+
+                // A heavy site can make Android kill the page's process: that is the black screen. Rebuild the browser.
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    main.post {
+                        val old = browserView
+                        browserView = null
+                        runCatching { old?.destroy() }
+                        browserGen++
+                    }
+                    return true
+                }
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     saveUrl(url)
@@ -494,7 +549,9 @@ private fun navigate(web: WebView, input: String) {
 
 @Composable
 fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: () -> Unit) {
+    val gen = holder.browserGen
     val web = holder.browser
+    var menu by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf(holder.address) }
 
     LaunchedEffect(holder.address) { if (holder.address.isNotEmpty()) text = holder.address }
@@ -516,6 +573,24 @@ fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: ()
                 keyboardActions = KeyboardActions(onGo = { navigate(web, text) })
             )
             IconButton(onClick = { web.reload() }) { Icon(Icons.Default.Refresh, "Refresh page", tint = Color.White) }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.Language, "Sites", tint = Color.White) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    for ((name, url) in SITES) DropdownMenuItem(text = { Text(name) }, onClick = { menu = false; navigate(web, url) })
+                    for (line in holder.mySites) DropdownMenuItem(
+                        text = { Text(line.substringBefore("|")) },
+                        onClick = { menu = false; navigate(web, line.substringAfter("|")) }
+                    )
+                    DropdownMenuItem(text = { Text("+ Add this page to my sites") }, onClick = {
+                        menu = false
+                        holder.addSite(web.title ?: "", web.url ?: "")
+                    })
+                    if (holder.mySites.isNotEmpty()) DropdownMenuItem(text = { Text("Remove last added site") }, onClick = {
+                        menu = false
+                        holder.mySites.lastOrNull()?.let { holder.removeSite(it) }
+                    })
+                }
+            }
         }
         if (holder.progress in 1..99) {
             LinearProgressIndicator(progress = { holder.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp))
@@ -524,7 +599,7 @@ fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: ()
         }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
+            key(gen) { AndroidView(factory = { web }, modifier = Modifier.fillMaxSize()) }
 
             Row(
                 Modifier.align(Alignment.BottomCenter).padding(10.dp)

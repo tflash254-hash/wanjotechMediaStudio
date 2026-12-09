@@ -30,6 +30,7 @@
       fx: !!e.fx, fy: !!e.fy, crop: null
     };
     if (e.view && typeof e.view === 'object') out.view = e.view;
+    if (e.off && typeof e.off === 'object') out.off = { x: clamp(n(e.off.x, 0), -2, 2), y: clamp(n(e.off.y, 0), -2, 2), z: clamp(n(e.off.z, 1), 0.2, 4) };
     if (e.crop && typeof e.crop === 'object') {
       const x = clamp(n(e.crop.x, 0), 0, 0.99), y = clamp(n(e.crop.y, 0), 0, 0.99);
       out.crop = { x, y, w: clamp(n(e.crop.w, 1), 0.01, 1 - x), h: clamp(n(e.crop.h, 1), 0.01, 1 - y) };
@@ -86,12 +87,14 @@
     load(item);
   }
   const bust = (url, token) => (/^https?:/.test(url) ? url + '?r=' + token : url);
+  let srcVer = 0;
+  const paintSig = (extra) => srcVer + '|' + currentId + '|' + (S.edit ? JSON.stringify(S.edit) : '') + '|' + S.mirror + S.fit + '|' + (extra || '');
   function load(item) {
     const token = ++loadToken;
     const commit = (next) => {
       if (token !== loadToken) { dispose(next); return; }
       const old = source; source = next; dispose(old);   // keep the old picture until the new one is ready
-      everShown = true;
+      everShown = true; srcVer++;
     };
     if (item.type === 'video') {
       const v = document.createElement('video');
@@ -150,11 +153,16 @@
       return t / 192;
     } catch (_) { return -1; }
   }
-  const sourceBright = () => !!(source && srcSize() && luma(source.el) > 10);
+  let sbAt = 0, sbVal = false;
+  const sourceBright = () => {
+    const now = Date.now();
+    if (now - sbAt > 3000) { sbAt = now; sbVal = !!(source && srcSize() && luma(source.el) > 10); }
+    return sbVal;
+  };
   // A canvas that shows black although the file is bright: give it a fresh drawing surface.
   function healCanvas(cv, redraw) {
     const l = luma(cv);
-    if (l >= 0 && l < 2 && sourceBright()) {
+    if (l >= 0 && l < 2 && (sbAt = 0, sourceBright())) {
       HEAL.canvas++;
       const w = cv.width, h = cv.height;
       cv.width = 1; cv.width = w; cv.height = h;
@@ -314,7 +322,12 @@
       dw = cr.w * scale; dh = cr.h * scale; dx = (W - dw) / 2; dy = (H - dh) / 2;
     }
     ctx.save();
-    ctx.imageSmoothingQuality = 'high';
+    ctx.imageSmoothingQuality = 'low';
+    if (e && e.off) {                                     // free move: slide / shrink the whole picture inside the frame
+      ctx.translate(W / 2 + e.off.x * W, H / 2 + e.off.y * H);
+      ctx.scale(e.off.z, e.off.z);
+      ctx.translate(-W / 2, -H / 2);
+    }
     if (S.mirror) { ctx.translate(W, 0); ctx.scale(-1, 1); }
     ctx.translate(dx, dy);
     ctx.scale(dw / cr.w, dh / cr.h);
@@ -372,7 +385,7 @@
       if (ca && ca > 0.1 && ca < 10) { ratio = ca; if (!cw) w = Math.round(h * ca); }
       if (cf) fps = clamp(Math.round(cf), 5, 60);
     }
-    return { w: clamp(even(w), 160, 3840), h: clamp(even(h), 120, 2160), fps, ratio };
+    return { w: clamp(even(w), 160, 1920), h: clamp(even(h), 120, 1080), fps: Math.min(fps, 30), ratio };
   }
   const capabilities = (d, facing) => ({
     aspectRatio: { min: 0.001, max: 10 }, deviceId: deviceId(facing), facingMode: [facing],
@@ -395,15 +408,18 @@
     const canvas = document.createElement('canvas');
     canvas.width = dims.w; canvas.height = dims.h;
     const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
-    let tick = 0, track = null, manual = false;
+    let tick = 0, track = null, manual = false, lastSig = '';
     const frame = (force) => {
-      // A still photo only needs a refresh about 15 times a second; videos run at the requested rate.
-      if (!force && source && source.kind !== 'video' && (tick++ % Math.max(1, Math.round(req.fps / 15))) !== 0) return;
+      // A still photo is only redrawn when something changed (this keeps photo capture fast);
+      // it still sends about 10 frames a second. Videos run at the requested rate.
+      const still = source && source.kind !== 'video';
+      if (!force && still && (tick++ % Math.max(1, Math.round(req.fps / 10))) !== 0) return;
       const asp = clamp(aspectFor(req), 0.25, 4);
-      const h = req.h, w = clamp(even(h * asp), 160, 3840);
-      if (w !== canvas.width || h !== canvas.height) { canvas.width = w; canvas.height = h; }
+      const h = req.h, w = clamp(even(h * asp), 160, 1920);
+      if (w !== canvas.width || h !== canvas.height) { canvas.width = w; canvas.height = h; lastSig = ''; }
       dims.w = canvas.width; dims.h = canvas.height;
-      paint(ctx, canvas.width, canvas.height);
+      const sig = paintSig(w + 'x' + h);
+      if (force || !still || sig !== lastSig) { paint(ctx, canvas.width, canvas.height); lastSig = sig; }
       // Frames are pushed by hand, so the picture keeps flowing even when the screen is not repainting.
       if (manual && track) { try { track.requestFrame(); } catch (_) { /* ignore */ } }
     };
@@ -418,7 +434,8 @@
     decorate(track, dims, req.fps, facing);
     framers.add(frame);
     const timer = setInterval(frame, Math.round(1000 / req.fps));
-    const sensor = setInterval(() => { senseSite(); healCanvas(canvas, () => frame(true)); }, 500);
+    let sn = 0;
+    const sensor = setInterval(() => { senseSite(); if (++sn % 8 === 0) healCanvas(canvas, () => { lastSig = ''; frame(true); }); }, 500);
     if (req.ratio && !siteRatio) { try { VcamNative.siteBox(req.ratio * 100, 100); } catch (_) { /* ignore */ } }
     let finished = false;
     const finish = () => { if (finished) return; finished = true; clearInterval(timer); clearInterval(sensor); framers.delete(frame); };
@@ -534,18 +551,22 @@
     const r4 = (n) => Math.round(n * 10000) / 10000;
     const crop = { x: (v.cx * L.BW - w / 2) / L.BW, y: (v.cy * L.BH - h / 2) / L.BH, w: w / L.BW, h: h / L.BH };
     const full = crop.x < 0.002 && crop.y < 0.002 && crop.w > 0.998 && crop.h > 0.998;
-    const plain = v.rot === 0 && Math.abs(v.angle) < 0.05 && !v.fx && !v.fy && v.s <= 1.001 && !v.rv;
+    const off = v.off || { x: 0, y: 0, z: 1 };
+    const moved = Math.abs(off.x) > 0.001 || Math.abs(off.y) > 0.001 || Math.abs(off.z - 1) > 0.001;
+    const plain = v.rot === 0 && Math.abs(v.angle) < 0.05 && !v.fx && !v.fy && v.s <= 1.001 && !v.rv && !moved;
     if (full && plain) return null;
     return {
       rot: v.rot, angle: Math.round(v.angle * 10) / 10, zoom: 1, fx: !!v.fx, fy: !!v.fy,
       crop: full ? null : { x: r4(crop.x), y: r4(crop.y), w: r4(crop.w), h: r4(crop.h) },
       ratio: v.rv ? (snapRatio(v.rv) || 'site') : 'free',
-      view: { s: Math.round(v.s * 1000) / 1000, cx: r4(v.cx), cy: r4(v.cy), rv: v.rv ? r4(v.rv) : 0 }
+      view: { s: Math.round(v.s * 1000) / 1000, cx: r4(v.cx), cy: r4(v.cy), rv: v.rv ? r4(v.rv) : 0 },
+      off: moved ? { x: r4(off.x), y: r4(off.y), z: r4(off.z) } : undefined
     };
   }
   function viewFromEdit(e, sw, sh) {
-    const v = { rot: 0, angle: 0, fx: false, fy: false, rv: 0, s: 1, cx: 0.5, cy: 0.5 };
+    const v = { rot: 0, angle: 0, fx: false, fy: false, rv: 0, s: 1, cx: 0.5, cy: 0.5, off: { x: 0, y: 0, z: 1 } };
     if (!e) return v;
+    if (e.off) v.off = { x: e.off.x || 0, y: e.off.y || 0, z: e.off.z || 1 };
     v.rot = e.rot || 0; v.angle = e.angle || 0; v.fx = !!e.fx; v.fy = !!e.fy;
     if (e.view) { v.rv = e.view.rv || 0; v.s = clamp(e.view.s || 1, 1, 4); v.cx = e.view.cx; v.cy = e.view.cy; return v; }
     const L0 = layout(v, sw, sh);
@@ -561,7 +582,7 @@
   }
 
   // ---- adjusting the picture: used by the floating preview and by touch-adjust ------------------------
-  let view = null, viewKey = '', emitT = 0;
+  let view = null, viewKey = '', emitT = 0, FREE = false;
   function vstate() {
     const info = srcSize();
     if (!info || !currentId) return null;
@@ -597,8 +618,9 @@
     rotL: () => change((v) => { v.rot = (v.rot + 270) % 360; const x = v.cx; v.cx = v.cy; v.cy = 1 - x; }, true),
     flipH: () => change((v) => { v.fx = !v.fx; }, true),
     flipV: () => change((v) => { v.fy = !v.fy; }, true),
-    zoomIn: () => change((v) => { v.s = clamp(v.s * 1.2, 1, 4); }, true),
-    zoomOut: () => change((v) => { v.s = clamp(v.s / 1.2, 1, 4); }, true),
+    zoomIn: () => change((v) => { if (FREE) v.off.z = clamp(v.off.z * 1.15, 0.2, 4); else v.s = clamp(v.s * 1.2, 1, 4); }, true),
+    zoomOut: () => change((v) => { if (FREE) v.off.z = clamp(v.off.z / 1.15, 0.2, 4); else v.s = clamp(v.s / 1.2, 1, 4); }, true),
+    free: () => { FREE = !FREE; drawStage(true); },
     reset: () => {                                        // back to the original, untouched picture
       if (!currentId) return;
       S.edit = null; view = null; viewKey = '';
@@ -612,6 +634,14 @@
   };
   // Move (fractions of the visible width / height), scale and twist.
   function gesture(fx, fy, scale, angle) {
+    if (FREE) {                                           // move freely in any direction, shrink or enlarge
+      change((v) => {
+        v.off.x = clamp(v.off.x + fx, -2, 2); v.off.y = clamp(v.off.y + fy, -2, 2);
+        if (scale && scale !== 1) v.off.z = clamp(v.off.z * scale, 0.2, 4);
+        if (angle) addAngle(v, angle);
+      });
+      return;
+    }
     if ((scale && scale !== 1) || angle) change((v) => { if (scale) v.s = clamp(v.s * scale, 1, 4); if (angle) addAngle(v, angle); });
     if (fx || fy) {
       const sign = S.mirror ? -1 : 1;
@@ -622,7 +652,7 @@
   // ---- floating preview + touch layer (drawn inside the page, in a shadow root) ----------------------
   const inTop = (() => { try { return window.top === window; } catch (_) { return false; } })();
   const UI = { host: null, box: null, hd: null, title: null, sizeBtn: null, stage: null, sctx: null, tools: null, touch: null,
-    n: 0, mirrorBtn: null, x: 12, y: 12, sw: 0, sh: 0, visible: false, u: 1 };
+    n: 0, mirrorBtn: null, freeBtn: null, lastSig: '', lastAt: 0, x: 12, y: 12, sw: 0, sh: 0, visible: false, u: 1 };
   const CSS = [
     '*{box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent}',
     '.touch{position:fixed;left:0;top:0;right:0;bottom:0;display:none;touch-action:none;pointer-events:auto;background:rgba(128,96,255,.08);border:2px solid #8060ff}',
@@ -662,9 +692,10 @@
     UI.sctx = UI.stage.getContext('2d', { alpha: false, willReadFrequently: true });
     UI.tools = mk('div', 'tools');
     UI.mirrorBtn = btn('Mirror', acts.mirror);
+    UI.freeBtn = btn('Move free', acts.free);
     UI.tools.append(
       btn('↺ 90', acts.rotL), btn('↻ 90', acts.rotR), btn('Flip ⇆', acts.flipH), btn('Flip ⇅', acts.flipV),
-      btn('Zoom +', acts.zoomIn), btn('Zoom −', acts.zoomOut), UI.mirrorBtn, btn('Reset', acts.reset, 'on')
+      btn('Zoom +', acts.zoomIn), btn('Zoom −', acts.zoomOut), UI.mirrorBtn, UI.freeBtn, btn('Reset', acts.reset, 'on')
     );
     UI.box.append(UI.hd, UI.stage, UI.tools);
     root.append(UI.touch, UI.box);
@@ -699,7 +730,7 @@
     const begin = (e) => {
       const o = vstate();
       const p = pts()[0] || { x: e.clientX, y: e.clientY };
-      st = { x: p.x, y: p.y, cx: o ? o.v.cx : 0.5, cy: o ? o.v.cy : 0.5, d: ptrs.size > 1 ? dist() : 0, s: o ? o.v.s : 1, a: ptrs.size > 1 ? ang() : 0 };
+      st = { x: p.x, y: p.y, ox: o ? o.v.off.x : 0, oy: o ? o.v.off.y : 0, oz: o ? o.v.off.z : 1, cx: o ? o.v.cx : 0.5, cy: o ? o.v.cy : 0.5, d: ptrs.size > 1 ? dist() : 0, s: o ? o.v.s : 1, a: ptrs.size > 1 ? ang() : 0 };
     };
     UI.stage.addEventListener('pointerdown', (e) => {
       if (!vstate()) return;
@@ -717,12 +748,14 @@
         if (da > 180) da -= 360; if (da < -180) da += 360;
         st.a = ang();
         const k = dist() / st.d, s0 = st.s;
-        change((v) => { v.s = clamp(s0 * k, 1, 4); if (Math.abs(da) > 0.2) addAngle(v, da); });
+        const z0 = st.oz;
+        change((v) => { if (FREE) v.off.z = clamp(z0 * k, 0.2, 4); else v.s = clamp(s0 * k, 1, 4); if (Math.abs(da) > 0.2) addAngle(v, da); });
         return;
       }
       if (st.d) { begin(e); return; }
       const sign = S.mirror ? -1 : 1, stx = st;
       const dx = (e.clientX - stx.x) * UI.u, dy = (e.clientY - stx.y) * UI.u;
+      if (FREE) { change((v) => { v.off.x = clamp(stx.ox + dx / UI.sw, -2, 2); v.off.y = clamp(stx.oy + dy / UI.sh, -2, 2); }); return; }
       change((v, L) => {
         const win = windowSize(L, v.s), k = UI.sw / win.w;
         placeWindow(L, v, stx.cx * L.BW - (sign * dx) / k, stx.cy * L.BH - dy / k);
@@ -804,8 +837,14 @@
     const ox = vv ? vv.offsetLeft : 0, oy = vv ? vv.offsetTop : 0;
     UI.box.style.transform = 'translate(' + (ox + UI.x / u) + 'px,' + (oy + UI.y / u) + 'px) scale(' + (1 / u) + ')';
   }
-  function drawStage() {
+  function drawStage(force) {
     if (!UI.visible) return;
+    // Photos only need redrawing when something changed; videos keep animating.
+    if (force !== true && source && source.kind !== 'video') {
+      const sig = paintSig(S.box.level + '|' + innerWidth + '|' + innerHeight + '|' + FREE + '|' + (window.visualViewport ? window.visualViewport.scale : 1));
+      if (sig === UI.lastSig && Date.now() - UI.lastAt < 700) return;
+      UI.lastSig = sig; UI.lastAt = Date.now();
+    }
     UI.u = unit();
     const u = UI.u, vv = window.visualViewport;
     const VW = ((vv && vv.width) || window.innerWidth) * u, VH = ((vv && vv.height) || window.innerHeight) * u;
@@ -825,6 +864,7 @@
     UI.title.textContent = (frameRatio() ? 'Site frame' : 'Preview') + (HEAL.canvas + HEAL.video ? ' \u00B7 fixed ' + (HEAL.canvas + HEAL.video) : '');
     UI.sizeBtn.textContent = ['S', 'M', 'L'][S.box.level];
     UI.mirrorBtn.className = S.mirror ? 'on' : '';
+    UI.freeBtn.className = FREE ? 'on' : '';
     place();
   }
   function syncUI() {
