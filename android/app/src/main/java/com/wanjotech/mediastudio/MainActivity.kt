@@ -148,6 +148,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var fileCb: android.webkit.ValueCallback<Array<android.net.Uri>>? = null
+    private val fileLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        fileCb?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
+        fileCb = null
+    }
+
+    /** A website asked to pick a file to upload (photos on Facebook, for example). */
+    fun chooseFile(cb: android.webkit.ValueCallback<Array<android.net.Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
+        fileCb?.onReceiveValue(null)
+        fileCb = cb
+        return try { fileLauncher.launch(params.createIntent()); true } catch (e: Exception) { fileCb = null; false }
+    }
+
     private fun onMicRequest(req: PermissionRequest) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
@@ -183,7 +196,7 @@ class MainActivity : ComponentActivity() {
  * rebuilds or reloads anything: the browser keeps its pages, and the previews open instantly.
  */
 class Holder(
-    private val activity: ComponentActivity,
+    private val activity: MainActivity,
     val state: VcamState,
     private val onMic: (PermissionRequest) -> Unit
 ) {
@@ -285,6 +298,11 @@ class Holder(
             // Present as a normal phone Chrome: sites like Facebook send a broken page to a "WebView".
             settings.userAgentString = WebSettings.getDefaultUserAgent(activity)
                 .replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "")
+            // Do not tell sites which app is browsing (WebView adds an X-Requested-With header by default,
+            // and Facebook / Google answer it with a blocked or blank page).
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                runCatching { androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet()) }
+            }
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             settings.mediaPlaybackRequiresUserGesture = false
@@ -316,8 +334,29 @@ class Holder(
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-                    saveUrl(url)
-                    this@Holder.address = url
+                    if (this@Holder.address != url) this@Holder.address = url
+                }
+
+                // Sites such as Facebook try to open their app (intent:// or fb://). An unknown scheme is what
+                // leaves a blank page, so use the web fallback when there is one and never leave the browser.
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val u = request.url
+                    val scheme = u.scheme ?: return false
+                    if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "data" || scheme == "blob" || scheme == "file") return false
+                    if (scheme == "intent") {
+                        val fb = runCatching { Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url") }.getOrNull()
+                        if (fb != null && fb.startsWith("http")) view.loadUrl(fb)
+                    }
+                    return true
+                }
+
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                    if (!request.isForMainFrame) return
+                    val u = request.url.toString()
+                    val html = "<meta name=viewport content='width=device-width,initial-scale=1'><body style='font-family:sans-serif;background:#10121b;color:#fff;padding:24px'>" +
+                        "<h3>This page could not be loaded</h3><p style='color:#aab'>" + error.description + "</p>" +
+                        "<p><a style='color:#9877ff;font-size:18px' href='" + u.replace("'", "%27") + "'>Try again</a></p>"
+                    view.loadDataWithBaseURL(u, html, "text/html", "utf-8", u)
                 }
 
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
@@ -326,7 +365,13 @@ class Holder(
                 }
             }
             webChromeClient = object : WebChromeClient() {
-                override fun onProgressChanged(view: WebView, newProgress: Int) { this@Holder.progress = newProgress }
+                override fun onProgressChanged(view: WebView, newProgress: Int) {
+                    // only report 5% steps so a busy page does not keep redrawing the app
+                    if (newProgress == 100 || newProgress - this@Holder.progress >= 5 || newProgress < this@Holder.progress) this@Holder.progress = newProgress
+                }
+
+                override fun onShowFileChooser(view: WebView, cb: android.webkit.ValueCallback<Array<android.net.Uri>>, params: WebChromeClient.FileChooserParams): Boolean =
+                    activity.chooseFile(cb, params)
 
                 override fun onPermissionRequest(request: PermissionRequest) {
                     // Only the microphone is ever allowed. The real camera is never opened by this app.
@@ -412,10 +457,8 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.CameraAlt, null, tint = Color(0xFF9877FF), modifier = Modifier.size(30.dp))
-            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text("Camera  v$version", color = Color.White, fontSize = 19.sp)
+                Text("v$version", color = Color.White, fontSize = 19.sp)
                 Text(deviceTag() + "  \u00B7  build " + android.os.Build.DISPLAY, color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
             }
             if (holder.browsed) {

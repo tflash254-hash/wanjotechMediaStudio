@@ -582,7 +582,7 @@
   }
 
   // ---- adjusting the picture: used by the floating preview and by touch-adjust ------------------------
-  let view = null, viewKey = '', emitT = 0, FREE = false;
+  let view = null, viewKey = '', emitT = 0, FREE = true;
   function vstate() {
     const info = srcSize();
     if (!info || !currentId) return null;
@@ -671,6 +671,16 @@
     if (text) n.textContent = text;
     return n;
   }
+  // Arrow buttons: tap to nudge, hold to keep moving.
+  function holdBtn(label, dx, dy) {
+    const b = mk('button', '', label);
+    let t = 0;
+    const step = () => change((v) => { v.off.x = clamp(v.off.x + dx, -2, 2); v.off.y = clamp(v.off.y + dy, -2, 2); });
+    const stop = () => { if (t) { clearInterval(t); t = 0; emit(true); } };
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); step(); clearInterval(t); t = setInterval(step, 70); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((n) => b.addEventListener(n, stop));
+    return b;
+  }
   function btn(label, fn, cls) {
     const b = mk('button', cls || '', label);
     b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
@@ -695,6 +705,7 @@
     UI.freeBtn = btn('Move free', acts.free);
     UI.tools.append(
       btn('↺ 90', acts.rotL), btn('↻ 90', acts.rotR), btn('Flip ⇆', acts.flipH), btn('Flip ⇅', acts.flipV),
+      holdBtn('\u25C0', -0.012, 0), holdBtn('\u25B2', 0, -0.012), holdBtn('\u25BC', 0, 0.012), holdBtn('\u25B6', 0.012, 0),
       btn('Zoom +', acts.zoomIn), btn('Zoom −', acts.zoomOut), UI.mirrorBtn, UI.freeBtn, btn('Reset', acts.reset, 'on')
     );
     UI.box.append(UI.hd, UI.stage, UI.tools);
