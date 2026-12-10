@@ -38,6 +38,9 @@ class VcamState(context: Context) {
     var siteRatio by mutableFloatStateOf(0f); private set
     var showBox by mutableStateOf(true); private set
     var touchAdjust by mutableStateOf(false); private set
+    var pin by mutableStateOf(false); private set
+    var plainMode by mutableStateOf(false); private set
+    var chromeIdentity by mutableStateOf(true); private set
     var boxLevel by mutableIntStateOf(1); private set
 
     @Volatile
@@ -70,6 +73,9 @@ class VcamState(context: Context) {
         matchSite = prefs.getBoolean("matchSite", true)
         boxLevel = prefs.getInt("boxLevel", 1).coerceIn(0, 2)
         showBox = prefs.getBoolean("showBox", true)
+        pin = prefs.getBoolean("pin", false)
+        plainMode = prefs.getBoolean("plainMode", false)
+        chromeIdentity = prefs.getBoolean("chromeIdentity", true)
         publish()
     }
 
@@ -120,6 +126,9 @@ class VcamState(context: Context) {
     fun changeMatchSite(v: Boolean) { matchSite = v; changed() }
     fun changeShowBox(v: Boolean) { showBox = v; changed() }
     fun changeTouch(v: Boolean) { touchAdjust = v; publish() }
+    fun changePin(v: Boolean) { pin = v; changed() }
+    fun changePlain(v: Boolean) { plainMode = v; changed() }
+    fun changeIdentity(v: Boolean) { chromeIdentity = v; changed() }
     fun changeBoxLevel(v: Int) { boxLevel = v.coerceIn(0, 2); changed() }
 
     /** The website's camera box was measured by the page. */
@@ -154,7 +163,7 @@ class VcamState(context: Context) {
         prefs.edit()
             .putString("items", arr.toString()).putInt("index", index)
             .putBoolean("mirror", mirror).putBoolean("fitCover", fitCover).putBoolean("loop", loop)
-            .putBoolean("matchSite", matchSite).putInt("boxLevel", boxLevel).putBoolean("showBox", showBox)
+            .putBoolean("matchSite", matchSite).putInt("boxLevel", boxLevel).putBoolean("showBox", showBox).putBoolean("pin", pin).putBoolean("plainMode", plainMode).putBoolean("chromeIdentity", chromeIdentity)
             .apply()
     }
 
@@ -168,6 +177,7 @@ class VcamState(context: Context) {
         o.put("nonce", nonce)
         o.put("box", JSONObject().put("show", showBox).put("level", boxLevel))
         o.put("touch", touchAdjust)
+        o.put("pin", pin)
         o.put("match", matchSite)
         o.put("site", siteRatio.toDouble())
         current?.let { cur ->

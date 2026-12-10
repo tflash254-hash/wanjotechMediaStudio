@@ -30,6 +30,10 @@ class SiteBridge(private val state: VcamState, private val post: (() -> Unit) ->
     @JavascriptInterface
     fun refreshFeed() { post { state.refreshFeed() } }
 
+    /** True when the person switched the camera script off to browse normally. */
+    @JavascriptInterface
+    fun plain(): Boolean = state.plainMode
+
     @JavascriptInterface
     fun hideBox() { post { state.changeShowBox(false) } }
 

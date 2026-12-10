@@ -8,6 +8,7 @@
   'use strict';
   if (typeof VcamNative === 'undefined') return;                       // not the Watec browser
   if (typeof MediaDevices === 'undefined' || !navigator.mediaDevices) return; // insecure (http) page: no camera API
+  try { if (VcamNative.plain && VcamNative.plain()) return; } catch (_) { /* older app */ }   // plain browsing: leave the page completely alone
   if (window.__wjVcam) return;
   Object.defineProperty(window, '__wjVcam', { value: true });
 
@@ -18,7 +19,16 @@
 
   // ---- state, read from the app --------------------------------------------------------------------
   const S = { enabled: false, mirror: false, fit: 'cover', loop: true, item: null, edit: null, nonce: 0,
-    box: { show: true, level: 1 }, touch: false, site: 0, match: true };
+    box: { show: true, level: 1 }, pin: false, touch: false, site: 0, match: true };
+  // Pages are left completely untouched until the site asks for the camera (or the preview is pinned with the eye
+  // button). Only then are timers, listeners and the floating preview started.
+  const starters = [];
+  let active = false, usedCam = false;
+  function activate() {
+    if (active) return;
+    active = true; lastRev = -1;
+    starters.forEach((f) => { try { f(); } catch (_) { /* ignore */ } });
+  }
   let localUntil = 0;                                    // while the user is adjusting here, ignore the app's older copy of the edit
   let lastRev = -1;
   function cleanEdit(e) {
@@ -53,13 +63,13 @@
     if (Date.now() >= localUntil) S.edit = cleanEdit(d.edit);
     S.box = { show: !d.box || d.box.show !== false, level: clamp((d.box && d.box.level) | 0, 0, 2) };
     S.touch = !!d.touch;
+    S.pin = !!d.pin;
     S.site = +d.site > 0 ? +d.site : 0;
     S.match = d.match !== false;
     const nonce = d.nonce || 0;
     const force = nonce !== S.nonce;                       // "Refresh" in the app: reload the file
     S.nonce = nonce;
-    setItem(d.enabled && d.item ? d.item : null, force);
-    syncUI();
+    if (active) { setItem(d.enabled && d.item ? d.item : null, force); syncUI(); }
   }
 
   // ---- current photo / video -------------------------------------------------------------------------
@@ -141,11 +151,10 @@
 
   // ---- self-repair: notice a black picture that should not be black, and rebuild it ----------------------
   const HEAL = { canvas: 0, video: 0, swap: 0 };
-  const probe = document.createElement('canvas');
-  probe.width = 8; probe.height = 8;
-  const pctx = probe.getContext('2d', { willReadFrequently: true });
+  let pctx = null;
   function luma(el) {
     try {
+      if (!pctx) { const probe = document.createElement('canvas'); probe.width = 8; probe.height = 8; pctx = probe.getContext('2d', { willReadFrequently: true }); }
       pctx.drawImage(el, 0, 0, 8, 8);
       const d = pctx.getImageData(0, 0, 8, 8).data;
       let t = 0;
@@ -215,6 +224,7 @@
   }
   // Redraw everything now and restart anything that stopped while the page was hidden.
   function kick() {
+    if (!active) return;
     lastRev = -1; readState();
     if (S.enabled && currentItem) { retries = 0; load(currentItem); }   // fetch the file again: the old picture may have been dropped
     if (source && source.kind === 'video') source.el.play().catch(() => {});
@@ -223,7 +233,7 @@
     syncUI();
   }
   Object.defineProperty(window, '__wjKick', { value: kick, enumerable: false });
-  setInterval(() => {
+  starters.push(() => setInterval(() => {
     if (!S.enabled || !currentItem) return;
     if (!source || !srcSize()) {
       if (source && source.kind === 'video' && !source.el.error) return;     // still buffering
@@ -232,13 +242,15 @@
       source.el.play().catch(() => {});
     }
     wakeVideos(false);
-  }, 1000);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) ourVideos().forEach((v) => { if (v.paused) pausedBefore.add(v); });
-    else kick();
+  }, 1000));
+  starters.push(() => {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) ourVideos().forEach((v) => { if (v.paused) pausedBefore.add(v); });
+      else kick();
+    });
+    window.addEventListener('pageshow', kick);
+    window.addEventListener('focus', kick);
   });
-  window.addEventListener('pageshow', kick);
-  window.addEventListener('focus', kick);
 
   const ours = new WeakSet();
   // ---- edit maths (same as the app's preview) --------------------------------------------------------
@@ -467,6 +479,7 @@
   async function getUserMedia(constraints) {
     readState();
     if (!constraints || !constraints.video || !S.enabled) return origGUM.call(this, constraints);
+    usedCam = true; activate(); syncUI();
     await wait(ready, 6000);
     let audioTracks = [];
     if (constraints.audio) {                       // the virtual camera has no sound: use the real microphone
@@ -880,7 +893,7 @@
   }
   function syncUI() {
     if (!inTop || !document.documentElement) return;
-    const wantBox = S.enabled && !!currentItem && S.box.show;
+    const wantBox = S.enabled && !!currentItem && S.box.show && (S.pin || usedCam);
     const wantTouch = S.enabled && !!currentItem && S.touch;
     if (!UI.host) { if (!wantBox && !wantTouch) return; buildUI(); }
     if (!UI.host.isConnected) document.documentElement.appendChild(UI.host);
@@ -889,10 +902,14 @@
     UI.touch.style.display = wantTouch ? 'block' : 'none';
     if (wantBox) drawStage();
   }
-  setInterval(() => { if (UI.visible) drawStage(); else if (UI.host && !UI.host.isConnected) syncUI(); }, 100);
-  if (window.visualViewport) { window.visualViewport.addEventListener('resize', place); window.visualViewport.addEventListener('scroll', place); }
-  window.addEventListener('resize', syncUI);
-
-  readState();
-  setInterval(readState, 300);
+  starters.push(() => {
+    setInterval(() => { if (UI.visible) drawStage(); else if (UI.host && !UI.host.isConnected) syncUI(); }, 100);
+    if (window.visualViewport) { window.visualViewport.addEventListener('resize', place); window.visualViewport.addEventListener('scroll', place); }
+    window.addEventListener('resize', syncUI);
+    setInterval(readState, 300);
+    readState(); syncUI();
+  });
+  // The app calls this when the eye / hand buttons are used, so the preview can appear on the current page.
+  Object.defineProperty(window, '__wjPoke', { value: () => { activate(); lastRev = -1; readState(); syncUI(); }, enumerable: false });
+  try { readState(); if (S.enabled && S.pin) activate(); } catch (_) { /* ignore */ }
 })();

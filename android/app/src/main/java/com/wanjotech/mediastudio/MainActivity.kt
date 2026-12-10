@@ -253,6 +253,13 @@ class Holder(
         for (d in longArrayOf(250, 900, 2500)) main.postDelayed(kick, d)
     }
 
+    /** Chrome-like identity (default) or the plain Android WebView one. */
+    fun applyIdentity(web: WebView) {
+        val base = WebSettings.getDefaultUserAgent(activity)
+        web.settings.userAgentString =
+            if (state.chromeIdentity) base.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "") else base
+    }
+
     private fun saveUrl(url: String) {
         if (url.startsWith("http")) browserPrefs.edit().putString("lastUrl", url).apply()
     }
@@ -296,8 +303,7 @@ class Holder(
             settings.javaScriptCanOpenWindowsAutomatically = true
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             // Present as a normal phone Chrome: sites like Facebook send a broken page to a "WebView".
-            settings.userAgentString = WebSettings.getDefaultUserAgent(activity)
-                .replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "")
+            applyIdentity(this)
             // Do not tell sites which app is browsing (WebView adds an X-Requested-With header by default,
             // and Facebook / Google answer it with a blocked or blank page).
             if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
@@ -624,6 +630,14 @@ fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: ()
                         text = { Text(line.substringBefore("|")) },
                         onClick = { menu = false; navigate(web, line.substringAfter("|")) }
                     )
+                    DropdownMenuItem(
+                        text = { Text(if (state.plainMode) "Camera script: OFF (plain browsing) \u2013 tap to turn on" else "Camera script: on \u2013 tap for plain browsing") },
+                        onClick = { menu = false; state.changePlain(!state.plainMode); web.reload() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (state.chromeIdentity) "Browser identity: Chrome \u2013 tap for WebView" else "Browser identity: WebView \u2013 tap for Chrome") },
+                        onClick = { menu = false; state.changeIdentity(!state.chromeIdentity); holder.applyIdentity(web); web.reload() }
+                    )
                     DropdownMenuItem(text = { Text("+ Add this page to my sites") }, onClick = {
                         menu = false
                         holder.addSite(web.title ?: "", web.url ?: "")
@@ -663,10 +677,17 @@ fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: ()
                 IconButton(onClick = { state.step(1) }, enabled = state.items.size > 1) {
                     Icon(Icons.Default.SkipNext, "Next", tint = Color.White)
                 }
-                IconButton(onClick = { state.changeShowBox(!state.showBox) }) {
-                    Icon(Icons.Default.Visibility, "Preview box", tint = if (state.showBox) Accent else Color.White)
+                IconButton(onClick = {
+                    val on = !state.pin
+                    state.changePin(on)
+                    if (on) { state.changeShowBox(true); web.evaluateJavascript("window.__wjPoke&&window.__wjPoke()", null) }
+                }) {
+                    Icon(Icons.Default.Visibility, "Show preview on this page", tint = if (state.pin) Accent else Color.White)
                 }
-                IconButton(onClick = { state.changeTouch(!state.touchAdjust) }) {
+                IconButton(onClick = {
+                    state.changeTouch(!state.touchAdjust)
+                    web.evaluateJavascript("window.__wjPoke&&window.__wjPoke()", null)
+                }) {
                     Icon(Icons.Default.PanTool, "Touch adjust", tint = if (state.touchAdjust) Accent else Color.White)
                 }
             }
