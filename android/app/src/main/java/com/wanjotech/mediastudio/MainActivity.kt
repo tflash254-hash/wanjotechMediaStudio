@@ -17,6 +17,7 @@ import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebSettings
@@ -48,6 +49,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +69,8 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -210,6 +214,8 @@ class Holder(
     val studio: WebView by lazy { makePreview(compact = false) { studioReady = true } }
     private var browserView: WebView? = null
     private val browserCreated get() = browserView != null
+    val problems = androidx.compose.runtime.mutableStateListOf<String>()
+    fun note(text: String) { main.post { if (problems.size >= 40) problems.removeAt(0); problems.add(text.take(220)) } }
     var browserGen by mutableIntStateOf(0)
     val browser: WebView get() = browserView ?: makeBrowser().also { browserView = it }
 
@@ -356,8 +362,17 @@ class Holder(
                     return true
                 }
 
+                override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
+                    note("Certificate problem (page blocked): " + error.url + " - check the phone's date and time")
+                    handler.cancel()
+                }
+
+                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, resp: WebResourceResponse) {
+                    if (resp.statusCode >= 400) note("HTTP " + resp.statusCode + " " + request.url.host + request.url.path)
+                }
+
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
-                    if (!request.isForMainFrame) return
+                    if (!request.isForMainFrame) { note("Blocked/failed: " + request.url.host + " (" + error.description + ")"); return }
                     val u = request.url.toString()
                     val html = "<meta name=viewport content='width=device-width,initial-scale=1'><body style='font-family:sans-serif;background:#10121b;color:#fff;padding:24px'>" +
                         "<h3>This page could not be loaded</h3><p style='color:#aab'>" + error.description + "</p>" +
@@ -367,6 +382,7 @@ class Holder(
 
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                     this@Holder.address = url
+                    main.post { problems.clear() }
                     if (!earlyScript) view.evaluateJavascript(script, null)   // older WebView: inject as soon as the page starts
                 }
             }
@@ -374,6 +390,11 @@ class Holder(
                 override fun onProgressChanged(view: WebView, newProgress: Int) {
                     // only report 5% steps so a busy page does not keep redrawing the app
                     if (newProgress == 100 || newProgress - this@Holder.progress >= 5 || newProgress < this@Holder.progress) this@Holder.progress = newProgress
+                }
+
+                override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                    if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) note("JS: " + m.message() + " (" + m.sourceId().substringAfterLast('/') + ":" + m.lineNumber() + ")")
+                    return true
                 }
 
                 override fun onShowFileChooser(view: WebView, cb: android.webkit.ValueCallback<Array<android.net.Uri>>, params: WebChromeClient.FileChooserParams): Boolean =
@@ -391,6 +412,14 @@ class Holder(
 }
 
 /** e.g. "infinix503h.cam": this phone's make and model, so the app is easy to spot on a home screen. */
+/** The browser engine this phone provides to the app (Chromium inside "Android System WebView" / Chrome). */
+fun engineInfo(): String {
+    val p = runCatching { WebView.getCurrentWebViewPackage() }.getOrNull()
+    return if (p == null) "Browser engine: not found" else "Browser engine: " + p.packageName + " " + p.versionName
+}
+
+fun engineMajor(): Int = runCatching { WebView.getCurrentWebViewPackage()?.versionName?.substringBefore('.')?.toInt() }.getOrNull() ?: 0
+
 private fun deviceTag(): String {
     val make = android.os.Build.MANUFACTURER.orEmpty().lowercase().filter { it.isLetterOrDigit() }
     val model = android.os.Build.MODEL.orEmpty().lowercase().filter { it.isLetterOrDigit() }
@@ -465,6 +494,8 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("v$version", color = Color.White, fontSize = 19.sp)
+                Text(engineInfo(), color = if (engineMajor() in 1..109) Color(0xFFFFB454) else Color.LightGray, fontSize = 12.sp, maxLines = 2)
+                if (engineMajor() in 1..109) Text("This phone's browser engine is old, so modern sites (Facebook, TikTok, Instagram) show white pages. Update \"Android System WebView\" and \"Chrome\" in the Play Store.", color = Color(0xFFFFB454), fontSize = 12.sp)
                 Text(deviceTag() + "  \u00B7  build " + android.os.Build.DISPLAY, color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
             }
             if (holder.browsed) {
@@ -601,6 +632,13 @@ fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: ()
     val gen = holder.browserGen
     val web = holder.browser
     var menu by remember { mutableStateOf(false) }
+    var showProblems by remember { mutableStateOf(false) }
+    if (showProblems) AlertDialog(
+        onDismissRequest = { showProblems = false },
+        confirmButton = { TextButton(onClick = { showProblems = false }) { Text("Close") } },
+        title = { Text("Page problems") },
+        text = { Text(engineInfo() + "\n\n" + (if (holder.problems.isEmpty()) "Nothing recorded for this page." else holder.problems.joinToString("\n\n")), fontSize = 12.sp, modifier = Modifier.verticalScroll(rememberScrollState())) }
+    )
     var text by remember { mutableStateOf(holder.address) }
 
     LaunchedEffect(holder.address) { if (holder.address.isNotEmpty()) text = holder.address }
@@ -638,6 +676,15 @@ fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: ()
                         text = { Text(if (state.chromeIdentity) "Browser identity: Chrome \u2013 tap for WebView" else "Browser identity: WebView \u2013 tap for Chrome") },
                         onClick = { menu = false; state.changeIdentity(!state.chromeIdentity); holder.applyIdentity(web); web.reload() }
                     )
+                    DropdownMenuItem(text = { Text("Page problems (" + holder.problems.size + ")") }, onClick = { menu = false; showProblems = true })
+                    DropdownMenuItem(text = { Text("Open this page in Chrome") }, onClick = {
+                        menu = false
+                        val u = web.url ?: return@DropdownMenuItem
+                        val i = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u)).setPackage("com.android.chrome")
+                        runCatching { web.context.startActivity(i) }.onFailure {
+                            runCatching { web.context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u))) }
+                        }
+                    })
                     DropdownMenuItem(text = { Text("+ Add this page to my sites") }, onClick = {
                         menu = false
                         holder.addSite(web.title ?: "", web.url ?: "")
