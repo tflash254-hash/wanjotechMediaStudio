@@ -14,6 +14,10 @@ class SiteBridge(private val state: VcamState, private val post: (() -> Unit) ->
     @JavascriptInterface
     fun state(): String = state.json
 
+    /** The loaded file's bytes (base64), so the page can draw it even when its security policy blocks outside images. */
+    @JavascriptInterface
+    fun media(id: String): String = state.mediaBase64(id)
+
     @JavascriptInterface
     fun rev(): Int = state.rev
 

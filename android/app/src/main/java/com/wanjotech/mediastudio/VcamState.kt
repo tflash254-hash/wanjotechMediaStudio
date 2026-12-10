@@ -23,6 +23,29 @@ data class VItem(val id: String, val uri: String, val type: String)
  * dragging or pinching a picture never makes the screens redraw.
  */
 class VcamState(context: Context) {
+    private val appContext = context.applicationContext
+
+    /** The file as base64 for the page (sites with a strict content policy cannot load it by address). "" if too big. */
+    fun mediaBase64(id: String): String {
+        if (!enabled) return ""
+        val item = items.firstOrNull { it.id == id } ?: return ""
+        val cap = if (item.type == "video") 24L * 1024 * 1024 else 40L * 1024 * 1024
+        return try {
+            val uri = android.net.Uri.parse(item.uri)
+            appContext.contentResolver.openInputStream(uri)?.use { ins ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = ins.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    if (out.size() > cap) return ""
+                }
+                android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+            } ?: ""
+        } catch (e: Exception) { "" }
+    }
+
     private val prefs = context.applicationContext.getSharedPreferences("vcam", Context.MODE_PRIVATE)
     private val handler = Handler(Looper.getMainLooper())
     private val edits = HashMap<String, String>()

@@ -106,6 +106,48 @@
       const old = source; source = next; dispose(old);   // keep the old picture until the new one is ready
       everShown = true; srcVer++;
     };
+    // Many sites (Facebook, Instagram, TikTok, WhatsApp...) forbid loading pictures from other addresses, which
+    // left the preview and the camera black. The file is therefore handed over directly by the app when possible.
+    let bytes = null;
+    const fromApp = () => {
+      if (bytes) return bytes;
+      try {
+        const b64 = VcamNative.media(item.id);
+        if (!b64) return null;
+        const bin = atob(b64), u8 = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        bytes = u8;
+      } catch (_) { bytes = null; }
+      return bytes;
+    };
+    if (item.type !== 'video' && typeof createImageBitmap === 'function') {
+      const u8 = fromApp();
+      if (u8) {
+        createImageBitmap(new Blob([u8])).then(async (bmp0) => {
+          let bmp = bmp0;
+          const big = Math.max(bmp0.width, bmp0.height);
+          if (big > 2400) {
+            try { bmp = await createImageBitmap(bmp0, { resizeWidth: Math.round(bmp0.width * 2400 / big), resizeHeight: Math.round(bmp0.height * 2400 / big), resizeQuality: 'high' }); bmp0.close(); } catch (_) { bmp = bmp0; }
+          }
+          commit({ kind: 'bitmap', el: bmp });
+        }).catch(() => loadByAddress(item, token, commit));
+        return;
+      }
+    }
+    if (item.type === 'video') {
+      const u8 = fromApp();
+      if (u8) {
+        const v = document.createElement('video');
+        v.muted = true; v.playsInline = true; v.loop = S.loop; v.preload = 'auto';
+        v.onloadeddata = () => { v.play().catch(() => {}); commit({ kind: 'video', el: v }); };
+        v.onerror = () => loadByAddress(item, token, commit);        // the page may forbid blob videos: use the address
+        v.src = URL.createObjectURL(new Blob([u8], { type: 'video/mp4' }));
+        return;
+      }
+    }
+    loadByAddress(item, token, commit);
+  }
+  function loadByAddress(item, token, commit) {
     if (item.type === 'video') {
       const v = document.createElement('video');
       v.crossOrigin = 'anonymous';

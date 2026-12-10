@@ -32,4 +32,4 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/*.apk WatecVCamPro.apk
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest WatecVCamPro.apk --title "Watec VCamPro (latest APK)" --notes "Watec VCamPro v3.6.0. Download WatecVCamPro.apk below and install it on your phone." --target "${{ github.sha }}"
+          gh release create latest WatecVCamPro.apk --title "Watec VCamPro (latest APK)" --notes "Watec VCamPro v3.6.1. Download WatecVCamPro.apk below and install it on your phone." --target "${{ github.sha }}"
