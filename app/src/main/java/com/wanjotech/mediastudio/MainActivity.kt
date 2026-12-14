@@ -1,0 +1,747 @@
+package com.wanjotech.mediastudio
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.wanjotech.mediastudio.camera.CameraProfileStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+private val Accent = Color(0xFF8060FF)
+private val Bg = Color(0xFF0B0D18)
+private val Panel = Color(0xFF191D2D)
+private val Live = Color(0xFF34D399)
+private const val HOME_URL = "https://www.google.com"
+
+private val SITES = listOf(
+    "Google" to "https://www.google.com",
+    "Facebook" to "https://m.facebook.com",
+    "Instagram" to "https://www.instagram.com",
+    "TikTok" to "https://www.tiktok.com",
+    "WhatsApp Web" to "https://web.whatsapp.com",
+    "Telegram Web" to "https://web.telegram.org",
+    "X (Twitter)" to "https://x.com",
+    "Snapchat" to "https://web.snapchat.com",
+    "Google Meet" to "https://meet.google.com",
+    "Zoom (web)" to "https://zoom.us/wc",
+    "YouTube" to "https://m.youtube.com",
+    "Camera test" to "https://webcamtests.com"
+)
+
+class MainActivity : ComponentActivity() {
+    private lateinit var state: VcamState
+    private lateinit var holder: Holder
+    private var pendingAudio: PermissionRequest? = null
+
+    private val micLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val req = pendingAudio
+        pendingAudio = null
+        if (req != null) {
+            if (granted) req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else req.deny()
+        }
+    }
+
+    private var fileCb: android.webkit.ValueCallback<Array<android.net.Uri>>? = null
+    private val fileLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        fileCb?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
+        fileCb = null
+    }
+
+    /** A website asked to pick a file to upload (photos on Facebook, for example). */
+    fun chooseFile(cb: android.webkit.ValueCallback<Array<android.net.Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
+        fileCb?.onReceiveValue(null)
+        fileCb = cb
+        return try { fileLauncher.launch(params.createIntent()); true } catch (e: Exception) { fileCb = null; false }
+    }
+
+    private fun onMicRequest(req: PermissionRequest) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+        } else {
+            pendingAudio = req
+            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Thread { CameraProfileStore.get(this) }.start()
+        state = VcamState(this)
+        holder = Holder(this, state) { onMicRequest(it) }
+        setContent { WatecApp(state, holder) }
+        // Build the browser and the floating preview right after the first screen is up,
+        // so "Open browser" is instant.
+        Handler(Looper.getMainLooper()).postDelayed({ holder.warmUp() }, 400)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::holder.isInitialized) holder.resumeBrowser()
+    }
+
+    override fun onPause() {
+        state.flush()
+        super.onPause()
+    }
+}
+
+/**
+ * Owns the three web views and keeps them alive for the whole session, so switching screens never
+ * rebuilds or reloads anything: the browser keeps its pages, and the previews open instantly.
+ */
+class Holder(
+    private val activity: MainActivity,
+    val state: VcamState,
+    private val onMic: (PermissionRequest) -> Unit
+) {
+    private val main = Handler(Looper.getMainLooper())
+    private val browserPrefs = activity.getSharedPreferences("vcam_browser", Context.MODE_PRIVATE)
+    var browsed by mutableStateOf(false)
+    var studioReady by mutableStateOf(false)
+    var progress by mutableIntStateOf(0)
+    var address by mutableStateOf("")
+
+    val studio: WebView by lazy { makePreview(compact = false) { studioReady = true } }
+    private var browserView: WebView? = null
+    private val browserCreated get() = browserView != null
+    val problems = androidx.compose.runtime.mutableStateListOf<String>()
+    fun note(text: String) { main.post { if (problems.size >= 40) problems.removeAt(0); problems.add(text.take(220)) } }
+    var browserGen by mutableIntStateOf(0)
+    val browser: WebView get() = browserView ?: makeBrowser().also { browserView = it }
+
+    // My sites (added from the page you are on), kept as "name|url" lines.
+    var mySites by mutableStateOf(browserPrefs.getString("mySites", "")!!.lines().filter { it.contains("|") })
+    fun addSite(name: String, url: String) {
+        if (!url.startsWith("http") || mySites.any { it.substringAfter("|") == url }) return
+        mySites = mySites + (name.replace("|", " ").ifBlank { url } + "|" + url)
+        browserPrefs.edit().putString("mySites", mySites.joinToString("\n")).apply()
+    }
+    fun removeSite(line: String) {
+        mySites = mySites - line
+        browserPrefs.edit().putString("mySites", mySites.joinToString("\n")).apply()
+    }
+
+    fun warmUp() {
+        browser
+    }
+
+    /** Re-send the current file to the studio preview that is about to be shown (edits may have changed meanwhile). */
+    fun refreshPreviews(toBrowser: Boolean) {
+        if (!toBrowser && studioReady) {
+            studio.onResume()
+            push(studio, state.current)
+            main.postDelayed({ push(studio, state.current) }, 300)
+        }
+    }
+
+    /** Keep the website's camera running: wake the browser and make the page redraw its feed. */
+    fun resumeBrowser() {
+        if (!browserCreated) return
+        val kick = Runnable {
+            browser.onResume()
+            browser.resumeTimers()
+            browser.requestLayout()
+            browser.invalidate()
+            browser.evaluateJavascript("window.__wjKick&&window.__wjKick()", null)
+        }
+        // The page may not be drawable the instant it is uncovered, so repeat a few times.
+        kick.run()
+        for (d in longArrayOf(250, 900, 2500)) main.postDelayed(kick, d)
+    }
+
+    /** Chrome-like identity (default) or the plain Android WebView one. */
+    fun applyIdentity(web: WebView) {
+        val base = WebSettings.getDefaultUserAgent(activity)
+        web.settings.userAgentString =
+            if (state.chromeIdentity) base.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "") else base
+    }
+
+    private fun saveUrl(url: String) {
+        if (url.startsWith("http")) browserPrefs.edit().putString("lastUrl", url).apply()
+    }
+
+    // ---- talking to the preview pages ----
+    fun push(web: WebView, item: VItem?) {
+        val js = if (item == null) "preview.show(null)" else "preview.show(${state.itemJson(item)})"
+        web.evaluateJavascript(js, null)
+    }
+
+    fun pushOptions(web: WebView) {
+        web.evaluateJavascript(
+            "preview.options({mirror:${state.mirror},fit:'${if (state.fitCover) "cover" else "contain"}'})", null
+        )
+    }
+
+    // ---- web view factories ----
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun makePreview(compact: Boolean, onReady: () -> Unit): WebView = WebView(activity).apply {
+        setBackgroundColor(0xFF0B0D18.toInt())
+        settings.javaScriptEnabled = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.allowFileAccess = false
+        isVerticalScrollBarEnabled = false
+        addJavascriptInterface(PreviewBridge(state, { b -> main.post { b() } }, { onReady() }), "VcamNative")
+        webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                if (request.url.host == "vcam.local") serveVcam(activity, state, request, allowApp = true) else null
+        }
+        loadUrl("https://vcam.local/app/preview.html" + if (compact) "?compact=1" else "")
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun makeBrowser(): WebView {
+        val profileJson = runCatching { CameraProfileStore.get(activity).toJson().toString() }.getOrDefault("{}")
+        val rawScript = activity.assets.open("web/vcam.js").bufferedReader().use { it.readText() }
+        val script = "window.__WJ_PROFILE=$profileJson;\n$rawScript"
+        return WebView(activity).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.useWideViewPort = true
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            // Present as a normal phone Chrome: sites like Facebook send a broken page to a "WebView".
+            applyIdentity(this)
+            // Do not tell sites which app is browsing (WebView adds an X-Requested-With header by default,
+            // and Facebook / Google answer it with a blocked or blank page).
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                runCatching { androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet()) }
+            }
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.allowFileAccess = false
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
+            settings.loadWithOverviewMode = true
+            settings.setSupportZoom(true)              // pinch to zoom websites
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
+            isVerticalScrollBarEnabled = false
+            addJavascriptInterface(SiteBridge(activity, state) { b -> main.post { b() } }, "VcamNative")
+            val earlyScript = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+            if (earlyScript) WebViewCompat.addDocumentStartJavaScript(this, script, setOf("*"))
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                    if (request.url.host == "vcam.local") serveVcam(activity, state, request, allowApp = false) else null
+
+                override fun onPageFinished(view: WebView, url: String) { saveUrl(url); CookieManager.getInstance().flush() }
+
+                // A heavy site can make Android kill the page's process: that is the black screen. Rebuild the browser.
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    main.post {
+                        val old = browserView
+                        browserView = null
+                        runCatching { old?.destroy() }
+                        browserGen++
+                    }
+                    return true
+                }
+
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    if (this@Holder.address != url) this@Holder.address = url
+                }
+
+                // Sites such as Facebook try to open their app (intent:// or fb://). An unknown scheme is what
+                // leaves a blank page, so use the web fallback when there is one and never leave the browser.
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val u = request.url
+                    val scheme = u.scheme ?: return false
+                    if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "data" || scheme == "blob" || scheme == "file") return false
+                    if (scheme == "intent") {
+                        val fb = runCatching { Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url") }.getOrNull()
+                        if (fb != null && fb.startsWith("http")) view.loadUrl(fb)
+                    }
+                    return true
+                }
+
+                override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
+                    note("Certificate problem (page blocked): " + error.url + " - check the phone's date and time")
+                    handler.cancel()
+                }
+
+                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, resp: WebResourceResponse) {
+                    if (resp.statusCode >= 400) note("HTTP " + resp.statusCode + " " + request.url.host + request.url.path)
+                }
+
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                    if (!request.isForMainFrame) { note("Blocked/failed: " + request.url.host + " (" + error.description + ")"); return }
+                    val u = request.url.toString()
+                    val html = "<meta name=viewport content='width=device-width,initial-scale=1'><body style='font-family:sans-serif;background:#10121b;color:#fff;padding:24px'>" +
+                        "<h3>This page could not be loaded</h3><p style='color:#aab'>" + error.description + "</p>" +
+                        "<p><a style='color:#9877ff;font-size:18px' href='" + u.replace("'", "%27") + "'>Try again</a></p>"
+                    view.loadDataWithBaseURL(u, html, "text/html", "utf-8", u)
+                }
+
+                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                    this@Holder.address = url
+                    main.post { problems.clear() }
+                    if (!earlyScript) view.evaluateJavascript(script, null)   // older WebView: inject as soon as the page starts
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView, newProgress: Int) {
+                    // only report 5% steps so a busy page does not keep redrawing the app
+                    if (newProgress == 100 || newProgress - this@Holder.progress >= 5 || newProgress < this@Holder.progress) this@Holder.progress = newProgress
+                }
+
+                override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                    if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) note("JS: " + m.message() + " (" + m.sourceId().substringAfterLast('/') + ":" + m.lineNumber() + ")")
+                    return true
+                }
+
+                override fun onShowFileChooser(view: WebView, cb: android.webkit.ValueCallback<Array<android.net.Uri>>, params: WebChromeClient.FileChooserParams): Boolean =
+                    activity.chooseFile(cb, params)
+
+                override fun onPermissionRequest(request: PermissionRequest) {
+                    // Only the microphone is ever allowed. The real camera is never opened by this app.
+                    if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) onMic(request) else request.deny()
+                }
+            }
+            // Open the last page you were on (Google the first time) right away, in the background.
+            loadUrl(browserPrefs.getString("lastUrl", null) ?: HOME_URL)
+        }
+    }
+}
+
+/** e.g. "infinix503h.cam": this phone's make and model, so the app is easy to spot on a home screen. */
+/** The browser engine this phone provides to the app (Chromium inside "Android System WebView" / Chrome). */
+fun engineInfo(): String {
+    val p = runCatching { WebView.getCurrentWebViewPackage() }.getOrNull()
+    return if (p == null) "Browser engine: not found" else "Browser engine: " + p.packageName + " " + p.versionName
+}
+
+fun engineMajor(): Int = runCatching { WebView.getCurrentWebViewPackage()?.versionName?.substringBefore('.')?.toInt() }.getOrNull() ?: 0
+
+private fun deviceTag(): String {
+    val make = android.os.Build.MANUFACTURER.orEmpty().lowercase().filter { it.isLetterOrDigit() }
+    val model = android.os.Build.MODEL.orEmpty().lowercase().filter { it.isLetterOrDigit() }
+    val base = if (model.startsWith(make)) model else make + model
+    return (base.ifEmpty { "phone" }) + ".cam"
+}
+
+private fun pinShortcut(ctx: Context, label: String) {
+    runCatching {
+        if (!androidx.core.content.pm.ShortcutManagerCompat.isRequestPinShortcutSupported(ctx)) return
+        val launch = Intent(ctx, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
+        val info = androidx.core.content.pm.ShortcutInfoCompat.Builder(ctx, "watec-" + label)
+            .setShortLabel(label).setLongLabel(label)
+            .setIcon(androidx.core.graphics.drawable.IconCompat.createWithResource(ctx, R.mipmap.ic_launcher))
+            .setIntent(launch).build()
+        androidx.core.content.pm.ShortcutManagerCompat.requestPinShortcut(ctx, info, null)
+    }
+}
+
+private fun versionName(ctx: Context): String = runCatching {
+    ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
+}.getOrNull() ?: ""
+
+@Composable
+fun WatecApp(state: VcamState, holder: Holder) {
+    var browsing by remember { mutableStateOf(false) }
+    LaunchedEffect(browsing) {
+        if (browsing) { holder.browsed = true; holder.resumeBrowser() }
+        holder.refreshPreviews(browsing)
+    }
+    MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Panel)) {
+        Scaffold(containerColor = Bg) { pad ->
+            Box(Modifier.fillMaxSize().padding(pad)) {
+                // The browser is never taken off the screen (that is what made the camera go grey).
+                // The studio simply covers it, and uncovering it brings the page back exactly as it was.
+                BrowserScreen(holder, state, active = browsing, onClose = { browsing = false })
+                if (!browsing) {
+                    StudioScreen(holder, state, onOpenBrowser = { browsing = true })
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Studio: load media, adjust it directly on the file, start the camera, open the browser
+// ---------------------------------------------------------------------------------------------------
+@Composable
+fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
+    val context = LocalContext.current
+    val version = remember { versionName(context) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val added = uris.map { uri ->
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val mime = context.contentResolver.getType(uri).orEmpty()
+            uri.toString() to (if (mime.startsWith("video/")) "video" else "image")
+        }
+        state.add(added)
+    }
+
+    val web = holder.studio
+    val cur = state.current
+    LaunchedEffect(holder.studioReady, cur?.id) { if (holder.studioReady) holder.push(web, cur) }
+    LaunchedEffect(holder.studioReady, state.mirror, state.fitCover) { if (holder.studioReady) holder.pushOptions(web) }
+
+    Column(
+        Modifier.fillMaxSize().background(Bg).pointerInput(Unit) { detectTapGestures { } }.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("v$version", color = Color.White, fontSize = 19.sp)
+                Text(engineInfo(), color = if (engineMajor() in 1..109) Color(0xFFFFB454) else Color.LightGray, fontSize = 12.sp, maxLines = 2)
+                if (engineMajor() in 1..109) Text("This phone's browser engine is old, so modern sites (Facebook, TikTok, Instagram) show white pages. Update \"Android System WebView\" and \"Chrome\" in the Play Store.", color = Color(0xFFFFB454), fontSize = 12.sp)
+                Text(deviceTag() + "  \u00B7  build " + android.os.Build.DISPLAY, color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
+            }
+            if (holder.browsed) {
+                OutlinedButton(onClick = onOpenBrowser) { Text("Return to page", fontSize = 12.sp) }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = Bg)
+        ) {
+            AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
+        }
+
+        if (state.items.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(state.items, key = { _, v -> v.id }) { i, item ->
+                    Box(
+                        Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).background(Panel)
+                            .border(2.dp, if (i == state.index) Accent else Color.Transparent, RoundedCornerShape(10.dp))
+                            .clickable { state.select(i) }
+                    ) {
+                        Thumb(item)
+                        if (item.type == "video") {
+                            Icon(Icons.Default.Videocam, null, tint = Color.White,
+                                modifier = Modifier.align(Alignment.BottomStart).padding(3.dp).size(14.dp))
+                        }
+                        Icon(Icons.Default.Close, "Remove", tint = Color.White,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(2.dp).size(18.dp)
+                                .background(Color(0x99000000), RoundedCornerShape(9.dp))
+                                .clickable { state.remove(item.id) })
+                    }
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { picker.launch(arrayOf("image/*", "video/*")) }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.Add, null)
+                Spacer(Modifier.width(6.dp))
+                Text("Load media")
+            }
+            IconButton(onClick = { state.step(-1) }, enabled = state.items.size > 1) {
+                Icon(Icons.Default.SkipPrevious, "Previous", tint = Color.White)
+            }
+            Text(if (state.items.isEmpty()) "0 / 0" else "${state.index + 1} / ${state.items.size}", color = Color.LightGray, fontSize = 13.sp)
+            IconButton(onClick = { state.step(1) }, enabled = state.items.size > 1) {
+                Icon(Icons.Default.SkipNext, "Next", tint = Color.White)
+            }
+        }
+
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = false, onClick = { pinShortcut(context, deviceTag()) }, label = { Text("Pin " + deviceTag()) })
+            FilterChip(selected = state.mirror, onClick = { state.changeMirror(!state.mirror) }, label = { Text("Mirror") })
+            FilterChip(selected = !state.fitCover, onClick = { state.changeFit(!state.fitCover) }, label = { Text("Whole image") })
+            FilterChip(selected = state.loop, onClick = { state.changeLoop(!state.loop) }, label = { Text("Loop videos") })
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(if (state.enabled) Live else Color.Gray))
+            Text(
+                if (state.enabled) "  Virtual camera is ON" else "  Virtual camera is OFF",
+                color = Color.LightGray, fontSize = 13.sp
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = { state.turnCamera(!state.enabled) },
+                enabled = state.items.isNotEmpty() || state.enabled,
+                modifier = Modifier.weight(1f).height(52.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = if (state.enabled) Color(0xFFB3261E) else Accent)
+            ) {
+                Icon(if (state.enabled) Icons.Default.Stop else Icons.Default.PlayArrow, null)
+                Spacer(Modifier.width(6.dp))
+                Text(if (state.enabled) "Stop camera" else "Start camera", fontSize = 15.sp)
+            }
+            OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.weight(1f).height(52.dp)) {
+                Text(if (holder.browsed) "Return to browser" else "Open browser", fontSize = 15.sp)
+            }
+        }
+    }
+}
+
+@Composable
+fun Thumb(item: VItem) {
+    val context = LocalContext.current
+    val bmp by produceState<Bitmap?>(null, item.uri) {
+        value = withContext(Dispatchers.IO) { loadThumb(context, item) }
+    }
+    val b = bmp
+    if (b != null) {
+        Image(b.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    }
+}
+
+private fun loadThumb(ctx: Context, item: VItem): Bitmap? = runCatching {
+    val uri = Uri.parse(item.uri)
+    if (item.type == "video") {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(ctx, uri)
+            r.getFrameAtTime(500_000)
+        } finally {
+            r.release()
+        }
+    } else {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (bounds.outWidth / sample > 400) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+    }
+}.getOrNull()
+
+// ---------------------------------------------------------------------------------------------------
+// Browser: every page opened here sees the loaded media as its camera
+// ---------------------------------------------------------------------------------------------------
+private fun navigate(web: WebView, input: String) {
+    val t = input.trim()
+    if (t.isEmpty()) return
+    val url = when {
+        t.startsWith("http://") || t.startsWith("https://") -> t
+        t.contains(' ') || !t.contains('.') -> "https://www.google.com/search?q=" + Uri.encode(t)
+        else -> "https://$t"
+    }
+    web.loadUrl(url)
+}
+
+@Composable
+fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: () -> Unit) {
+    val gen = holder.browserGen
+    val web = holder.browser
+    var menu by remember { mutableStateOf(false) }
+    var showProblems by remember { mutableStateOf(false) }
+    if (showProblems) AlertDialog(
+        onDismissRequest = { showProblems = false },
+        confirmButton = { TextButton(onClick = { showProblems = false }) { Text("Close") } },
+        title = { Text("Page problems") },
+        text = { Text(engineInfo() + "\n\n" + (if (holder.problems.isEmpty()) "Nothing recorded for this page." else holder.problems.joinToString("\n\n")), fontSize = 12.sp, modifier = Modifier.verticalScroll(rememberScrollState())) }
+    )
+    var text by remember { mutableStateOf(holder.address) }
+
+    LaunchedEffect(holder.address) { if (holder.address.isNotEmpty()) text = holder.address }
+    BackHandler(enabled = active) { if (web.canGoBack()) web.goBack() else onClose() }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().background(Panel).padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) { Icon(Icons.Default.Home, "Back to studio", tint = Color.White) }
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+                textStyle = TextStyle(fontSize = 13.sp, color = Color.White),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { navigate(web, text) })
+            )
+            IconButton(onClick = { web.reload() }) { Icon(Icons.Default.Refresh, "Refresh page", tint = Color.White) }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.Language, "Sites", tint = Color.White) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    for ((name, url) in SITES) DropdownMenuItem(text = { Text(name) }, onClick = { menu = false; navigate(web, url) })
+                    for (line in holder.mySites) DropdownMenuItem(
+                        text = { Text(line.substringBefore("|")) },
+                        onClick = { menu = false; navigate(web, line.substringAfter("|")) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (state.plainMode) "Camera script: OFF (plain browsing) \u2013 tap to turn on" else "Camera script: on \u2013 tap for plain browsing") },
+                        onClick = { menu = false; state.changePlain(!state.plainMode); web.reload() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (state.chromeIdentity) "Browser identity: Chrome \u2013 tap for WebView" else "Browser identity: WebView \u2013 tap for Chrome") },
+                        onClick = { menu = false; state.changeIdentity(!state.chromeIdentity); holder.applyIdentity(web); web.reload() }
+                    )
+                    DropdownMenuItem(text = { Text("Page problems (" + holder.problems.size + ")") }, onClick = { menu = false; showProblems = true })
+                    DropdownMenuItem(text = { Text("Open this page in Chrome") }, onClick = {
+                        menu = false
+                        val u = web.url ?: return@DropdownMenuItem
+                        val i = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u)).setPackage("com.android.chrome")
+                        runCatching { web.context.startActivity(i) }.onFailure {
+                            runCatching { web.context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u))) }
+                        }
+                    })
+                    DropdownMenuItem(text = { Text("+ Add this page to my sites") }, onClick = {
+                        menu = false
+                        holder.addSite(web.title ?: "", web.url ?: "")
+                    })
+                    if (holder.mySites.isNotEmpty()) DropdownMenuItem(text = { Text("Remove last added site") }, onClick = {
+                        menu = false
+                        holder.mySites.lastOrNull()?.let { holder.removeSite(it) }
+                    })
+                }
+            }
+        }
+        if (holder.progress in 1..99) {
+            LinearProgressIndicator(progress = { holder.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp))
+        } else {
+            Spacer(Modifier.height(2.dp))
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            key(gen) { AndroidView(factory = { web }, modifier = Modifier.fillMaxSize()) }
+
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(10.dp)
+                    .background(Color(0xEE11131A), RoundedCornerShape(28.dp)).padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { state.turnCamera(!state.enabled) }) {
+                    Icon(
+                        if (state.enabled) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        if (state.enabled) "Stop camera" else "Start camera",
+                        tint = if (state.enabled) Live else Color.White
+                    )
+                }
+                IconButton(onClick = { state.step(-1) }, enabled = state.items.size > 1) {
+                    Icon(Icons.Default.SkipPrevious, "Previous", tint = Color.White)
+                }
+                Text(if (state.items.isEmpty()) "0/0" else "${state.index + 1}/${state.items.size}", color = Color.White, fontSize = 12.sp)
+                IconButton(onClick = { state.step(1) }, enabled = state.items.size > 1) {
+                    Icon(Icons.Default.SkipNext, "Next", tint = Color.White)
+                }
+                IconButton(onClick = {
+                    val on = !state.pin
+                    state.changePin(on)
+                    if (on) { state.changeShowBox(true); web.evaluateJavascript("window.__wjPoke&&window.__wjPoke()", null) }
+                }) {
+                    Icon(Icons.Default.Visibility, "Show preview on this page", tint = if (state.pin) Accent else Color.White)
+                }
+                IconButton(onClick = {
+                    state.changeTouch(!state.touchAdjust)
+                    web.evaluateJavascript("window.__wjPoke&&window.__wjPoke()", null)
+                }) {
+                    Icon(Icons.Default.PanTool, "Touch adjust", tint = if (state.touchAdjust) Accent else Color.White)
+                }
+            }
+        }
+    }
+}
