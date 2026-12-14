@@ -13,16 +13,38 @@
   Object.defineProperty(window, '__wjVcam', { value: true });
 
   const NAME = 'Watec VCamPro';
-  const P = (() => {
+  let P = (() => {
     if (window.__WJ_PROFILE && typeof window.__WJ_PROFILE === 'object') return window.__WJ_PROFILE;
     try { if (VcamNative.profileJson) return JSON.parse(VcamNative.profileJson()); } catch (_) {}
     return {};
   })();
-  const P_FACING = P.facing || 'environment';
-  const P_W = P.pixelWidth || 4032;
-  const P_H = P.pixelHeight || 3024;
-  const P_RATIO = P_W / P_H;
-  const P_FPS = Math.min(P.fpsMax || 30, 30);
+  let P_FACING = P.facing || 'environment';
+  let P_W = P.pixelWidth || 4032;
+  let P_H = P.pixelHeight || 3024;
+  let P_FPS = Math.min(P.fpsMax || 30, 30);
+  function syncProfile() {
+    try {
+      if (VcamNative.profileJson) {
+        const next = JSON.parse(VcamNative.profileJson());
+        if (next && typeof next === 'object') {
+          P = next;
+          P_FACING = P.facing || 'environment';
+          P_W = P.pixelWidth || 4032;
+          P_H = P.pixelHeight || 3024;
+          P_FPS = Math.min(P.fpsMax || 30, 30);
+        }
+      }
+    } catch (_) {}
+    if (P.brand) {
+      try {
+        Object.defineProperty(navigator, 'userAgentData', {
+          configurable: true,
+          get: () => ({ brands: [{ brand: P.brand, version: '131' }], platform: P.brand === 'apple' ? 'iOS' : 'Android', mobile: true })
+        });
+      } catch (_) {}
+    }
+  }
+  syncProfile();
   const labelOf = (facing) => {
     if (P.label && facing === P_FACING) return P.label;
     return facing === 'environment' ? 'camera2 0, facing back' : 'camera2 1, facing front';
@@ -67,6 +89,7 @@
     try { rev = VcamNative.rev(); } catch (_) { return; }
     if (rev === lastRev) return;
     lastRev = rev;
+    syncProfile();
     let d;
     try { d = JSON.parse(VcamNative.state()); } catch (_) { return; }
     S.enabled = !!d.enabled;

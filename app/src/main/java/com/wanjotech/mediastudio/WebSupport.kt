@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Base64
 import android.webkit.JavascriptInterface
-import com.wanjotech.mediastudio.camera.CameraProfileStore
+// DeviceCatalog handles active profile
 import com.wanjotech.mediastudio.camera.ExifForger
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -50,18 +50,14 @@ class SiteBridge(private val context: Context, private val state: VcamState, pri
     @JavascriptInterface
     fun forgeExif(base64Jpeg: String): String = try {
         val raw = Base64.decode(base64Jpeg, Base64.DEFAULT)
-        val out = ExifForger.forge(raw, CameraProfileStore.get(context), null)
+        val out = ExifForger.forge(raw, DeviceCatalog.activeCameraProfile(context, state.selectedDeviceId), null)
         Base64.encodeToString(out, Base64.NO_WRAP)
     } catch (_: Exception) {
         base64Jpeg
     }
 
     @JavascriptInterface
-    fun profileJson(): String = try {
-        CameraProfileStore.get(context).toJson().toString()
-    } catch (_: Exception) {
-        "{}"
-    }
+    fun profileJson(): String = DeviceCatalog.activeProfileJson(context, state.selectedDeviceId)
 }
 
 /** Exposed to the app's own preview pages only. */
