@@ -224,12 +224,35 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Thread { CameraProfileStore.get(this) }.start()
-        runCatching { ChromeBridge.warm(this) }
-        runCatching { HookController.init(this, state) {} }
+        val crashPrefs = getSharedPreferences("vcam_crash", Context.MODE_PRIVATE)
+        val prevCrash = crashPrefs.getString("trace", null)
+        if (prevCrash != null) crashPrefs.edit().remove("trace").apply()
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching {
+                val sw = java.io.StringWriter()
+                e.printStackTrace(java.io.PrintWriter(sw))
+                crashPrefs.edit().putString("trace", sw.toString().take(3500)).commit()
+            }
+            prevHandler?.uncaughtException(t, e)
+        }
+        Thread { runCatching { CameraProfileStore.get(this) } }.start()
         state = VcamState(this)
         holder = Holder(this, state) { onMicRequest(it) }
-        setContent { WatecApp(state, holder) }
+        runCatching { ChromeBridge.warm(this) }
+        runCatching { HookController.init(this, state) {} }
+        setContent {
+            WatecApp(state, holder)
+            var showCrash by remember { mutableStateOf(prevCrash != null) }
+            if (showCrash && prevCrash != null) {
+                AlertDialog(
+                    onDismissRequest = { showCrash = false },
+                    confirmButton = { TextButton(onClick = { showCrash = false }) { Text("OK") } },
+                    title = { Text("Previous crash details") },
+                    text = { Text(prevCrash, fontSize = 11.sp, modifier = Modifier.verticalScroll(rememberScrollState())) }
+                )
+            }
+        }
         // Build the browser and the floating preview right after the first screen is up,
         // so "Open browser" is instant.
         Handler(Looper.getMainLooper()).postDelayed({ holder.warmUp() }, 400)
@@ -355,7 +378,7 @@ class Holder(
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun makeBrowser(): WebView {
-        val profileJson = DeviceCatalog.activeProfileJson(activity, state.selectedDeviceId)
+        val profileJson = runCatching { DeviceCatalog.activeProfileJson(activity, state.selectedDeviceId) }.getOrDefault("{}")
         val rawScript = activity.assets.open("web/vcam.js").bufferedReader().use { it.readText() }
         val script = "window.__WJ_PROFILE=$profileJson;\n$rawScript"
         return WebView(activity).apply {
