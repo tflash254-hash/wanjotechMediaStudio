@@ -155,6 +155,7 @@ class VcamState(context: Context) {
     fun changePlain(v: Boolean) { plainMode = v; changed() }
     fun changeIdentity(v: Boolean) { chromeIdentity = v; changed() }
     fun changeBoxLevel(v: Int) { boxLevel = v.coerceIn(0, 2); changed() }
+    fun changeSelectedDevice(id: String?) { selectedDeviceId = id; prefs.edit().putString("selectedDeviceId", id).apply(); publish() }
 
     /** The website's camera box was measured by the page. */
     fun reportSite(w: Double, h: Double) {
