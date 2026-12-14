@@ -10,8 +10,8 @@ android {
         applicationId = "com.wanjotech.mediastudio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "3.7.4"
+        versionCode = 19
+        versionName = "3.7.5"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

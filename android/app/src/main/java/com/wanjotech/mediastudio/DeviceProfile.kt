@@ -7,6 +7,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
+data class Identity(
+    val ip: String,
+    val user: String? = null,
+    val pass: String? = null,
+    val tz: String = "UTC",
+    val locale: String = "en-US",
+    val screen: String = "1080x2400",
+    val webgl: String = "Adreno (TM) 750"
+)
+
 data class CameraSpec(
     val facing: String,
     val width: Int,
@@ -23,6 +33,7 @@ data class DeviceProfile(
     val userAgent: String,
     val brand: String,
     val model: String,
+    val identity: Identity,
     val cameras: List<CameraSpec>
 ) {
     fun toCameraProfile(base: CameraProfile): CameraProfile {
@@ -104,12 +115,23 @@ object DeviceCatalog {
                         isoMax = c.optInt("isoMax", 3200)
                     )
                 }
+                val idObj = o.optJSONObject("identity")
+                val identity = Identity(
+                    ip = idObj?.optString("ip", "10.42.100.1") ?: "10.42.100.1",
+                    user = idObj?.optString("user", "")?.ifBlank { null },
+                    pass = idObj?.optString("pass", "")?.ifBlank { null },
+                    tz = idObj?.optString("tz", "UTC") ?: "UTC",
+                    locale = idObj?.optString("locale", "en-US") ?: "en-US",
+                    screen = idObj?.optString("screen", "1080x2400") ?: "1080x2400",
+                    webgl = idObj?.optString("webgl", "Adreno (TM) 750") ?: "Adreno (TM) 750"
+                )
                 DeviceProfile(
                     id = o.getString("id"),
                     label = o.getString("label"),
                     userAgent = o.getString("userAgent"),
                     brand = o.optString("brand", "Android"),
                     model = o.optString("model", "Device"),
+                    identity = identity,
                     cameras = cams
                 )
             }
@@ -132,7 +154,14 @@ object DeviceCatalog {
         val dev = byId(ctx, selectedDeviceId)
         val camProf = dev?.toCameraProfile(base) ?: base
         val obj: JSONObject = camProf.toJson()
-        if (dev != null) obj.put("brand", dev.brand)
+        if (dev != null) {
+            obj.put("brand", dev.brand)
+            obj.put("ip", dev.identity.ip)
+            obj.put("tz", dev.identity.tz)
+            obj.put("locale", dev.identity.locale)
+            obj.put("screen", dev.identity.screen)
+            obj.put("webgl", dev.identity.webgl)
+        }
         obj.toString()
     } catch (_: Exception) {
         "{}"

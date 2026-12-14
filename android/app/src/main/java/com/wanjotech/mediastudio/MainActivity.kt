@@ -14,6 +14,7 @@ import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.os.Message
+import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.os.Handler
@@ -225,6 +226,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Thread { CameraProfileStore.get(this) }.start()
         ChromeBridge.warm(this)
+        HookController.init(this, state) {}
         state = VcamState(this)
         holder = Holder(this, state) { onMicRequest(it) }
         setContent { WatecApp(state, holder) }
@@ -568,7 +570,18 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
                 Text("v$version", color = Color.White, fontSize = 19.sp)
                 Text(engineInfo(), color = if (engineMajor() in 1..109) Color(0xFFFFB454) else Color.LightGray, fontSize = 12.sp, maxLines = 2)
                 if (engineMajor() in 1..109) Text("This phone's browser engine is old, so modern sites (Facebook, TikTok, Instagram) show white pages. Update \"Android System WebView\" and \"Chrome\" in the Play Store.", color = Color(0xFFFFB454), fontSize = 12.sp)
-                Text(deviceTag() + "  \u00B7  build " + android.os.Build.DISPLAY, color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
+                val activeProfile = remember(state.selectedDeviceId) { DeviceCatalog.byId(context, state.selectedDeviceId) }
+                val meta = remember(state.selectedDeviceId) { MetadataBinder.resolve(context, activeProfile) }
+                Text(
+                    "${meta.badge} · ${meta.brand} ${meta.model}",
+                    color = if (meta.isSpoofed) Color(0xFF8AB4F8) else Color.LightGray,
+                    fontSize = 12.sp, maxLines = 1
+                )
+                Text(
+                    "${meta.cam} · IP ${meta.ip}",
+                    color = if (meta.isSpoofed) Color(0xFF8AB4F8) else Color.Gray,
+                    fontSize = 11.sp, maxLines = 1
+                )
             }
             if (holder.browsed) {
                 OutlinedButton(onClick = onOpenBrowser) { Text("Return to page", fontSize = 12.sp) }
@@ -640,6 +653,7 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
                             Row(
                                 Modifier.fillMaxWidth().clickable {
                                     state.changeSelectedDevice(null)
+                                    NetworkIdentity.clear()
                                     holder.applyIdentity(holder.browser)
                                     showDevices = false
                                 }.padding(vertical = 10.dp),
@@ -658,6 +672,7 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
                             Column(
                                 Modifier.fillMaxWidth().clickable {
                                     state.changeSelectedDevice(dev.id)
+                                    NetworkIdentity.apply(dev)
                                     holder.applyIdentity(holder.browser)
                                     showDevices = false
                                 }.padding(vertical = 8.dp)
@@ -709,9 +724,19 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
                                     Spacer(Modifier.width(6.dp))
                                     Button(
                                         onClick = {
-                                            val next = if (isHooked) null else app.pkg
-                                            hookStore.hookedPackage = next
-                                            hookedPkg = next
+                                            if (isHooked) {
+                                                HookController.unhook(context)
+                                                hookedPkg = null
+                                            } else {
+                                                if (!Settings.canDrawOverlays(context)) {
+                                                    val perm = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                                    runCatching { context.startActivity(perm) }
+                                                } else {
+                                                    HookController.hook(context, app.pkg, launchApp = true)
+                                                    hookedPkg = app.pkg
+                                                    showHookApps = false
+                                                }
+                                            }
                                         },
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = if (isHooked) Color(0xFFB3261E) else Accent
