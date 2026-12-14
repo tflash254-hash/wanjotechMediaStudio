@@ -9,7 +9,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.content.pm.ApplicationInfo
+import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
+import android.os.Message
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -50,7 +56,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -114,6 +122,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.wanjotech.mediastudio.camera.CameraProfileStore
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -123,6 +134,43 @@ private val Bg = Color(0xFF0B0D18)
 private val Panel = Color(0xFF191D2D)
 private val Live = Color(0xFF34D399)
 private const val HOME_URL = "https://www.google.com"
+
+object WebViewConfigurator {
+    const val CHROME_UA =
+        "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    fun configure(webView: WebView, customUa: String? = null) {
+        val s = webView.settings
+        s.javaScriptEnabled = true
+        s.domStorageEnabled = true
+        s.databaseEnabled = true
+        s.setSupportMultipleWindows(true)
+        s.javaScriptCanOpenWindowsAutomatically = true
+        s.mediaPlaybackRequiresUserGesture = false
+        s.allowContentAccess = true
+        s.allowFileAccess = false
+        s.cacheMode = WebSettings.LOAD_DEFAULT
+        s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        s.userAgentString = customUa ?: CHROME_UA
+        s.useWideViewPort = true
+        s.loadWithOverviewMode = true
+        s.setGeolocationEnabled(true)
+        s.textZoom = 100
+        if (Build.VERSION.SDK_INT >= 33) s.setAlgorithmicDarkeningAllowed(false)
+
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, true)
+        }
+
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
+        val debuggable = (webView.context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        WebView.setWebContentsDebuggingEnabled(debuggable)
+    }
+
+    fun flushCookies() = runCatching { CookieManager.getInstance().flush() }
+}
 
 private val SITES = listOf(
     "Google" to "https://www.google.com",
@@ -176,6 +224,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Thread { CameraProfileStore.get(this) }.start()
+        ChromeBridge.warm(this)
         state = VcamState(this)
         holder = Holder(this, state) { onMicRequest(it) }
         setContent { WatecApp(state, holder) }
@@ -191,6 +241,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         state.flush()
+        WebViewConfigurator.flushCookies()
         super.onPause()
     }
 }
@@ -261,9 +312,12 @@ class Holder(
 
     /** Chrome-like identity (default) or the plain Android WebView one. */
     fun applyIdentity(web: WebView) {
-        val base = WebSettings.getDefaultUserAgent(activity)
-        web.settings.userAgentString =
-            if (state.chromeIdentity) base.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "") else base
+        val dev = DeviceCatalog.byId(activity, state.selectedDeviceId)
+        web.settings.userAgentString = when {
+            dev != null -> dev.userAgent
+            state.chromeIdentity -> WebViewConfigurator.CHROME_UA
+            else -> WebSettings.getDefaultUserAgent(activity)
+        }
     }
 
     private fun saveUrl(url: String) {
@@ -300,15 +354,12 @@ class Holder(
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun makeBrowser(): WebView {
-        val script = activity.assets.open("web/vcam.js").bufferedReader().use { it.readText() }
+        val profileJson = DeviceCatalog.activeProfileJson(activity, state.selectedDeviceId)
+        val rawScript = activity.assets.open("web/vcam.js").bufferedReader().use { it.readText() }
+        val script = "window.__WJ_PROFILE=$profileJson;\n$rawScript"
         return WebView(activity).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.databaseEnabled = true
-            settings.useWideViewPort = true
-            settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            // Present as a normal phone Chrome: sites like Facebook send a broken page to a "WebView".
+            WebViewConfigurator.configure(this)
+            // Present as a normal phone Chrome (or selected device profile).
             applyIdentity(this)
             // Do not tell sites which app is browsing (WebView adds an X-Requested-With header by default,
             // and Facebook / Google answer it with a blocked or blank page).
@@ -325,7 +376,7 @@ class Holder(
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
             isVerticalScrollBarEnabled = false
-            addJavascriptInterface(SiteBridge(state) { b -> main.post { b() } }, "VcamNative")
+            addJavascriptInterface(SiteBridge(activity, state) { b -> main.post { b() } }, "VcamNative")
             val earlyScript = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
             if (earlyScript) WebViewCompat.addDocumentStartJavaScript(this, script, setOf("*"))
             webViewClient = object : WebViewClient() {
@@ -399,6 +450,28 @@ class Holder(
 
                 override fun onShowFileChooser(view: WebView, cb: android.webkit.ValueCallback<Array<android.net.Uri>>, params: WebChromeClient.FileChooserParams): Boolean =
                     activity.chooseFile(cb, params)
+
+                override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+                    val child = WebView(activity)
+                    WebViewConfigurator.configure(child, view.settings.userAgentString)
+                    val dlg = android.app.AlertDialog.Builder(activity)
+                        .setView(child)
+                        .setNegativeButton("Close") { d, _ -> d.dismiss(); child.destroy() }
+                        .create()
+                    child.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest): Boolean {
+                            val scheme = req.url.scheme ?: return false
+                            return if (scheme == "http" || scheme == "https") false else true
+                        }
+                    }
+                    child.webChromeClient = object : WebChromeClient() {
+                        override fun onCloseWindow(window: WebView) { dlg.dismiss(); child.destroy() }
+                    }
+                    dlg.show()
+                    (resultMsg.obj as WebView.WebViewTransport).webView = child
+                    resultMsg.sendToTarget()
+                    return true
+                }
 
                 override fun onPermissionRequest(request: PermissionRequest) {
                     // Only the microphone is ever allowed. The real camera is never opened by this app.
@@ -548,6 +621,122 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
             }
         }
 
+        var showDevices by remember { mutableStateOf(false) }
+        var showHookApps by remember { mutableStateOf(false) }
+        val hookStore = remember { HookStore(context) }
+        var hookedPkg by remember { mutableStateOf(hookStore.hookedPackage) }
+        val activeDeviceLabel = remember(state.selectedDeviceId) {
+            DeviceCatalog.byId(context, state.selectedDeviceId)?.label ?: "This phone"
+        }
+
+        if (showDevices) {
+            val catalog = remember { DeviceCatalog.load(context) }
+            AlertDialog(
+                onDismissRequest = { showDevices = false },
+                confirmButton = { TextButton(onClick = { showDevices = false }) { Text("Close") } },
+                title = { Text("Device profile") },
+                text = {
+                    LazyColumn(Modifier.height(340.dp)) {
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    state.changeSelectedDevice(null)
+                                    holder.applyIdentity(holder.browser)
+                                    showDevices = false
+                                }.padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    (if (state.selectedDeviceId == null) "✓ " else "   ") + "This phone (Hardware)",
+                                    color = if (state.selectedDeviceId == null) Accent else Color.White,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+                        items(catalog, key = { it.id }) { dev ->
+                            val selected = state.selectedDeviceId == dev.id
+                            val cam = dev.cameras.firstOrNull()
+                            Column(
+                                Modifier.fillMaxWidth().clickable {
+                                    state.changeSelectedDevice(dev.id)
+                                    holder.applyIdentity(holder.browser)
+                                    showDevices = false
+                                }.padding(vertical = 8.dp)
+                            ) {
+                                Text(
+                                    (if (selected) "✓ " else "   ") + dev.label + " (" + dev.model + ")",
+                                    color = if (selected) Accent else Color.White,
+                                    fontSize = 14.sp
+                                )
+                                if (cam != null) {
+                                    Text(
+                                        "     ${cam.width}x${cam.height} · ${cam.fps}fps · f/${cam.aperture} · ${cam.focalLength}mm",
+                                        color = Color.LightGray, fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+        }
+
+        if (showHookApps) {
+            val apps by produceState<List<HookableApp>>(emptyList(), showHookApps) {
+                value = AppRepository(context).cameraApps()
+            }
+            AlertDialog(
+                onDismissRequest = { showHookApps = false },
+                confirmButton = { TextButton(onClick = { showHookApps = false }) { Text("Close") } },
+                title = { Text("Camera apps") },
+                text = {
+                    if (apps.isEmpty()) {
+                        Text("Loading installed camera apps…", fontSize = 13.sp)
+                    } else {
+                        LazyColumn(Modifier.height(360.dp)) {
+                            items(apps, key = { it.pkg }) { app ->
+                                val isHooked = hookedPkg == app.pkg
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val bmp = remember(app.pkg) { app.icon.toBitmap(72, 72).asImageBitmap() }
+                                    Image(bmp, null, Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)))
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(app.label, fontSize = 13.sp, maxLines = 1)
+                                        Text(app.pkg, fontSize = 10.sp, color = Color.Gray, maxLines = 1)
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Button(
+                                        onClick = {
+                                            val next = if (isHooked) null else app.pkg
+                                            hookStore.hookedPackage = next
+                                            hookedPkg = next
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isHooked) Color(0xFFB3261E) else Accent
+                                        )
+                                    ) {
+                                        Text(if (isHooked) "Unhook" else "Hook", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { showDevices = true }, modifier = Modifier.weight(1f)) {
+                Text("Choose device: $activeDeviceLabel", fontSize = 12.sp, maxLines = 1)
+            }
+            OutlinedButton(onClick = { showHookApps = true }, modifier = Modifier.weight(1f)) {
+                Text(if (hookedPkg != null) "Connected (Hooked)" else "Connect to app", fontSize = 12.sp, maxLines = 1)
+            }
+        }
+
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = false, onClick = { pinShortcut(context, deviceTag()) }, label = { Text("Pin " + deviceTag()) })
             FilterChip(selected = state.mirror, onClick = { state.changeMirror(!state.mirror) }, label = { Text("Mirror") })
@@ -574,9 +763,22 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
                 Spacer(Modifier.width(6.dp))
                 Text(if (state.enabled) "Stop camera" else "Start camera", fontSize = 15.sp)
             }
-            OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.weight(1f).height(52.dp)) {
-                Text(if (holder.browsed) "Return to browser" else "Open browser", fontSize = 15.sp)
+            Button(
+                onClick = {
+                    val url = holder.address.ifBlank { HOME_URL }
+                    ChromeBridge.open(context, android.net.Uri.parse(url))
+                },
+                modifier = Modifier.weight(1f).height(52.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8))
+            ) {
+                Icon(Icons.Default.Language, null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Open Chrome", fontSize = 15.sp)
             }
+        }
+
+        OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.fillMaxWidth().height(42.dp)) {
+            Text(if (holder.browsed) "Return to in-app virtual browser" else "Open in-app virtual browser", fontSize = 13.sp)
         }
     }
 }
@@ -660,6 +862,10 @@ fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: ()
                 keyboardActions = KeyboardActions(onGo = { navigate(web, text) })
             )
             IconButton(onClick = { web.reload() }) { Icon(Icons.Default.Refresh, "Refresh page", tint = Color.White) }
+            IconButton(onClick = {
+                val u = web.url ?: HOME_URL
+                ChromeBridge.open(web.context, android.net.Uri.parse(u))
+            }) { Icon(Icons.Default.Language, "Open in Chrome", tint = Color(0xFF8AB4F8)) }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.Language, "Sites", tint = Color.White) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -680,10 +886,7 @@ fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: ()
                     DropdownMenuItem(text = { Text("Open this page in Chrome") }, onClick = {
                         menu = false
                         val u = web.url ?: return@DropdownMenuItem
-                        val i = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u)).setPackage("com.android.chrome")
-                        runCatching { web.context.startActivity(i) }.onFailure {
-                            runCatching { web.context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u))) }
-                        }
+                        ChromeBridge.open(web.context, android.net.Uri.parse(u))
                     })
                     DropdownMenuItem(text = { Text("+ Add this page to my sites") }, onClick = {
                         menu = false

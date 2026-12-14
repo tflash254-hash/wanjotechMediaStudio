@@ -2,7 +2,10 @@ package com.wanjotech.mediastudio
 
 import android.content.Context
 import android.net.Uri
+import android.util.Base64
 import android.webkit.JavascriptInterface
+// DeviceCatalog handles active profile
+import com.wanjotech.mediastudio.camera.ExifForger
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
@@ -10,7 +13,7 @@ import java.io.FilterInputStream
 import java.io.InputStream
 
 /** Exposed to every site opened in the browser: it can read the camera state and report the size of its camera box. */
-class SiteBridge(private val state: VcamState, private val post: (() -> Unit) -> Unit) {
+class SiteBridge(private val context: Context, private val state: VcamState, private val post: (() -> Unit) -> Unit) {
     @JavascriptInterface
     fun state(): String = state.json
 
@@ -43,6 +46,18 @@ class SiteBridge(private val state: VcamState, private val post: (() -> Unit) ->
 
     @JavascriptInterface
     fun setBoxLevel(level: Int) { post { state.changeBoxLevel(level) } }
+
+    @JavascriptInterface
+    fun forgeExif(base64Jpeg: String): String = try {
+        val raw = Base64.decode(base64Jpeg, Base64.DEFAULT)
+        val out = ExifForger.forge(raw, DeviceCatalog.activeCameraProfile(context, state.selectedDeviceId), null)
+        Base64.encodeToString(out, Base64.NO_WRAP)
+    } catch (_: Exception) {
+        base64Jpeg
+    }
+
+    @JavascriptInterface
+    fun profileJson(): String = DeviceCatalog.activeProfileJson(context, state.selectedDeviceId)
 }
 
 /** Exposed to the app's own preview pages only. */

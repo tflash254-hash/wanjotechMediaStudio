@@ -1,0 +1,272 @@
+[
+  {
+    "id": "s25",
+    "label": "Galaxy S25",
+    "brand": "samsung",
+    "model": "SM-S931B",
+    "userAgent": "Mozilla/5.0 (Linux; Android 15; SM-S931B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    "cameras": [
+      {
+        "facing": "back",
+        "width": 4000,
+        "height": 3000,
+        "fps": 30,
+        "focalLength": 6.9,
+        "aperture": 1.8,
+        "isoMax": 3200
+      },
+      {
+        "facing": "front",
+        "width": 4000,
+        "height": 3000,
+        "fps": 30,
+        "focalLength": 3.2,
+        "aperture": 2.2,
+        "isoMax": 1600
+      }
+    ]
+  },
+  {
+    "id": "s24-ultra",
+    "label": "Galaxy S24 Ultra",
+    "brand": "samsung",
+    "model": "SM-S928B",
+    "userAgent": "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    "cameras": [
+      {
+        "facing": "back",
+        "width": 4000,
+        "height": 3000,
+        "fps": 60,
+        "focalLength": 6.3,
+        "aperture": 1.7,
+        "isoMax": 3200
+      },
+      {
+        "facing": "front",
+        "width": 4000,
+        "height": 3000,
+        "fps": 30,
+        "focalLength": 3.2,
+        "aperture": 2.2,
+        "isoMax": 1600
+      }
+    ]
+  },
+  {
+    "id": "iphone15",
+    "label": "iPhone 15",
+    "brand": "apple",
+    "model": "iPhone15,2",
+    "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
+    "cameras": [
+      {
+        "facing": "back",
+        "width": 4032,
+        "height": 3024,
+        "fps": 60,
+        "focalLength": 6.8,
+        "aperture": 1.6,
+        "isoMax": 6400
+      },
+      {
+        "facing": "front",
+        "width": 4032,
+        "height": 3024,
+        "fps": 60,
+        "focalLength": 2.7,
+        "aperture": 1.9,
+        "isoMax": 3200
+      }
+    ]
+  },
+  {
+    "id": "iphone16-pro",
+    "label": "iPhone 16 Pro",
+    "brand": "apple",
+    "model": "iPhone17,1",
+    "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+    "cameras": [
+      {
+        "facing": "back",
+        "width": 4032,
+        "height": 3024,
+        "fps": 60,
+        "focalLength": 6.76,
+        "aperture": 1.78,
+        "isoMax": 6400
+      },
+      {
+        "facing": "front",
+        "width": 4032,
+        "height": 3024,
+        "fps": 60,
+        "focalLength": 2.7,
+        "aperture": 1.9,
+        "isoMax": 3200
+      }
+    ]
+  },
+  {
+    "id": "pixel9-pro",
+    "label": "Pixel 9 Pro",
+    "brand": "google",
+    "model": "Pixel 9 Pro",
+    "userAgent": "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    "cameras": [
+      {
+        "facing": "back",
+        "width": 4080,
+        "height": 3072,
+        "fps": 60,
+        "focalLength": 6.9,
+        "aperture": 1.68,
+        "isoMax": 6400
+      },
+      {
+        "facing": "front",
+        "width": 4000,
+        "height": 3000,
+        "fps": 30,
+        "focalLength": 2.9,
+        "aperture": 2.2,
+        "isoMax": 3200
+      }
+    ]
+  },
+  {
+    "id": "moto-edge",
+    "label": "Moto Edge",
+    "brand": "motorola",
+    "model": "XT2301",
+    "userAgent": "Mozilla/5.0 (Linux; Android 14; XT2301) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    "cameras": [
+      {
+        "facing": "back",
+        "width": 4080,
+        "height": 3072,
+        "fps": 30,
+        "focalLength": 5.4,
+        "aperture": 1.7,
+        "isoMax": 6400
+      },
+      {
+        "facing": "front",
+        "width": 3264,
+        "height": 2448,
+        "fps": 30,
+        "focalLength": 3.0,
+        "aperture": 2.4,
+        "isoMax": 1600
+      }
+    ]
+  },
+  {
+    "id": "oneplus12",
+    "label": "OnePlus 12",
+    "brand": "oneplus",
+    "model": "CPH2581",
+    "userAgent": "Mozilla/5.0 (Linux; Android 14; CPH2581) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    "cameras": [
+      {
+        "facing": "back",
+        "width": 4096,
+        "height": 3072,
+        "fps": 60,
+        "focalLength": 6.0,
+        "aperture": 1.6,
+        "isoMax": 6400
+      },
+      {
+        "facing": "front",
+        "width": 3264,
+        "height": 2448,
+        "fps": 30,
+        "focalLength": 3.1,
+        "aperture": 2.4,
+        "isoMax": 1600
+      }
+    ]
+  },
+  {
+    "id": "xiaomi14",
+    "label": "Xiaomi 14",
+    "brand": "xiaomi",
+    "model": "23127PN0CG",
+    "userAgent": "Mozilla/5.0 (Linux; Android 14; 23127PN0CG) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    "cameras": [
+      {
+        "facing": "back",
+        "width": 4096,
+        "height": 3072,
+        "fps": 60,
+        "focalLength": 6.7,
+        "aperture": 1.6,
+        "isoMax": 6400
+      },
+      {
+        "facing": "front",
+        "width": 3264,
+        "height": 2448,
+        "fps": 30,
+        "focalLength": 3.0,
+        "aperture": 2.0,
+        "isoMax": 1600
+      }
+    ]
+  },
+  {
+    "id": "tecno-camon30",
+    "label": "Tecno Camon 30",
+    "brand": "tecno",
+    "model": "TECNO CL6",
+    "userAgent": "Mozilla/5.0 (Linux; Android 14; TECNO CL6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    "cameras": [
+      {
+        "facing": "back",
+        "width": 4080,
+        "height": 3060,
+        "fps": 30,
+        "focalLength": 5.2,
+        "aperture": 1.88,
+        "isoMax": 3200
+      },
+      {
+        "facing": "front",
+        "width": 4000,
+        "height": 3000,
+        "fps": 30,
+        "focalLength": 3.1,
+        "aperture": 2.45,
+        "isoMax": 1600
+      }
+    ]
+  },
+  {
+    "id": "redmi-note13",
+    "label": "Redmi Note 13 Pro",
+    "brand": "xiaomi",
+    "model": "2312DRA50G",
+    "userAgent": "Mozilla/5.0 (Linux; Android 14; 2312DRA50G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    "cameras": [
+      {
+        "facing": "back",
+        "width": 4080,
+        "height": 3060,
+        "fps": 30,
+        "focalLength": 5.5,
+        "aperture": 1.65,
+        "isoMax": 3200
+      },
+      {
+        "facing": "front",
+        "width": 2944,
+        "height": 2208,
+        "fps": 30,
+        "focalLength": 2.8,
+        "aperture": 2.4,
+        "isoMax": 1600
+      }
+    ]
+  }
+]

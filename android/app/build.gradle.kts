@@ -10,8 +10,8 @@ android {
         applicationId = "com.wanjotech.mediastudio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "3.7.0"
+        versionCode = 17
+        versionName = "3.7.3"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -38,4 +38,5 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.browser:browser:1.8.0")
 }

@@ -13,7 +13,42 @@
   Object.defineProperty(window, '__wjVcam', { value: true });
 
   const NAME = 'Watec VCamPro';
-  const labelOf = (facing) => NAME + (facing === 'environment' ? ' (back)' : ' (front)');
+  let P = (() => {
+    if (window.__WJ_PROFILE && typeof window.__WJ_PROFILE === 'object') return window.__WJ_PROFILE;
+    try { if (VcamNative.profileJson) return JSON.parse(VcamNative.profileJson()); } catch (_) {}
+    return {};
+  })();
+  let P_FACING = P.facing || 'environment';
+  let P_W = P.pixelWidth || 4032;
+  let P_H = P.pixelHeight || 3024;
+  let P_FPS = Math.min(P.fpsMax || 30, 30);
+  function syncProfile() {
+    try {
+      if (VcamNative.profileJson) {
+        const next = JSON.parse(VcamNative.profileJson());
+        if (next && typeof next === 'object') {
+          P = next;
+          P_FACING = P.facing || 'environment';
+          P_W = P.pixelWidth || 4032;
+          P_H = P.pixelHeight || 3024;
+          P_FPS = Math.min(P.fpsMax || 30, 30);
+        }
+      }
+    } catch (_) {}
+    if (P.brand) {
+      try {
+        Object.defineProperty(navigator, 'userAgentData', {
+          configurable: true,
+          get: () => ({ brands: [{ brand: P.brand, version: '131' }], platform: P.brand === 'apple' ? 'iOS' : 'Android', mobile: true })
+        });
+      } catch (_) {}
+    }
+  }
+  syncProfile();
+  const labelOf = (facing) => {
+    if (P.label && facing === P_FACING) return P.label;
+    return facing === 'environment' ? 'camera2 0, facing back' : 'camera2 1, facing front';
+  };
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const even = (v) => Math.round(v / 2) * 2;
 
@@ -54,6 +89,7 @@
     try { rev = VcamNative.rev(); } catch (_) { return; }
     if (rev === lastRev) return;
     lastRev = rev;
+    syncProfile();
     let d;
     try { d = JSON.parse(VcamNative.state()); } catch (_) { return; }
     S.enabled = !!d.enabled;
@@ -404,8 +440,12 @@
     }
     return out;
   }
-  const deviceId = (facing) => hash64('watec-vcampro|' + facing + '|' + location.origin);
-  const groupId = (facing) => hash64('watec-vcampro-group|' + facing + '|' + location.origin);
+  const deviceId = (facing) => (P.deviceId && facing === P_FACING)
+    ? P.deviceId
+    : hash64('watec-vcampro|' + facing + '|' + location.origin);
+  const groupId = (facing) => (P.groupId && facing === P_FACING)
+    ? P.groupId
+    : hash64('watec-vcampro-group|' + facing + '|' + location.origin);
 
   function numOf(c) {
     if (typeof c === 'number') return c;
@@ -442,17 +482,36 @@
     return { w: clamp(even(w), 160, 1920), h: clamp(even(h), 120, 1080), fps: Math.min(fps, 30), ratio };
   }
   const capabilities = (d, facing) => ({
-    aspectRatio: { min: 0.001, max: 10 }, deviceId: deviceId(facing), facingMode: [facing],
-    frameRate: { min: 1, max: 60 }, groupId: groupId(facing), height: { min: 1, max: d.h }, width: { min: 1, max: d.w }
+    aspectRatio: { min: 0.001, max: 10 },
+    deviceId: deviceId(facing),
+    groupId: groupId(facing),
+    facingMode: [facing],
+    width: { min: 640, max: Math.max(d.w, P_W), step: 16 },
+    height: { min: 480, max: Math.max(d.h, P_H), step: 16 },
+    frameRate: { min: 1, max: Math.max(30, P_FPS), step: 1 },
+    resizeMode: ['none', 'crop-and-scale'],
+    focusMode: ['continuous', 'single-shot', 'manual'],
+    whiteBalanceMode: ['continuous', 'manual'],
+    exposureMode: ['continuous', 'manual'],
+    zoom: { min: 1, max: P.maxDigitalZoom || 8, step: 0.1 },
+    torch: P.flash ? [true, false] : [false]
   });
   function decorate(track, d, fps, facing) {
     ours.add(track);
+    let curFps = fps, curZoom = 1;
     Object.defineProperty(track, 'label', { get: () => labelOf(facing), configurable: true });
     track.getSettings = () => ({
-      aspectRatio: d.w / d.h, deviceId: deviceId(facing), facingMode: facing, frameRate: fps,
-      groupId: groupId(facing), height: d.h, resizeMode: 'none', width: d.w
+      aspectRatio: d.w / d.h, deviceId: deviceId(facing), facingMode: facing, frameRate: curFps,
+      groupId: groupId(facing), height: d.h, resizeMode: 'none', width: d.w,
+      whiteBalanceMode: 'continuous', exposureMode: 'continuous', focusMode: 'continuous', zoom: curZoom
     });
     track.getCapabilities = () => capabilities(d, facing);
+    track.getConstraints = () => ({ deviceId: { exact: deviceId(facing) } });
+    track.applyConstraints = (c) => {
+      if (c && c.frameRate) curFps = (c.frameRate.exact || c.frameRate.ideal || curFps);
+      if (c && c.zoom) curZoom = (c.zoom.exact || c.zoom.ideal || curZoom);
+      return Promise.resolve();
+    };
   }
 
   function createVirtualStream(vc) {
@@ -563,6 +622,67 @@
   ['getUserMedia', 'webkitGetUserMedia', 'mozGetUserMedia'].forEach((n) => {
     if (n in Navigator.prototype) define(Navigator.prototype, n, legacy);
   });
+
+  if (proto.getSupportedConstraints) {
+    const realSC = proto.getSupportedConstraints;
+    define(proto, 'getSupportedConstraints', function () {
+      return Object.assign(realSC.call(this), {
+        deviceId: true, groupId: true, facingMode: true, zoom: true, torch: true
+      });
+    });
+  }
+
+  if (navigator.permissions && navigator.permissions.query) {
+    const realQ = navigator.permissions.query.bind(navigator.permissions);
+    navigator.permissions.query = (d) => {
+      readState();
+      if (S.enabled && d && d.name === 'camera') {
+        return Promise.resolve({ state: 'granted', name: 'camera', onchange: null });
+      }
+      return realQ(d);
+    };
+  }
+
+  window.__wjGrabStill = function (w, h, cb) {
+    try {
+      const cv = document.createElement('canvas');
+      cv.width = w || P_W;
+      cv.height = h || P_H;
+      const c = cv.getContext('2d', { alpha: false });
+      paint(c, cv.width, cv.height);
+      const url = cv.toDataURL('image/jpeg', 0.92);
+      cb(url.split(',')[1] || '');
+    } catch (_) {
+      cb('');
+    }
+  };
+
+  if (window.ImageCapture) {
+    const RealIC = window.ImageCapture;
+    window.ImageCapture = class extends RealIC {
+      async takePhoto() {
+        readState();
+        if (!S.enabled) return super.takePhoto();
+        await wait(ready, 6000);
+        const b64 = await new Promise((res) => window.__wjGrabStill(P_W, P_H, res));
+        if (!b64) throw new Error('capture failed');
+        const forged = (VcamNative.forgeExif ? VcamNative.forgeExif(b64) : b64);
+        const bin = atob(forged);
+        const buf = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+        return new Blob([buf], { type: 'image/jpeg' });
+      }
+      getPhotoCapabilities() {
+        if (!S.enabled) return super.getPhotoCapabilities();
+        return Promise.resolve({
+          imageWidth: { max: P_W, min: 640, step: 16 },
+          imageHeight: { max: P_H, min: 480, step: 16 },
+          fillLightMode: P.flash ? ['auto', 'off', 'flash'] : ['off'],
+          redEyeReduction: 'never'
+        });
+      }
+    };
+  }
 
   // ---- picture maths for adjusting on the page (same as the app's home preview) -------------------------
   const RATIOS = { '1:1': 1, '3:4': 3 / 4, '4:3': 4 / 3, '4:5': 4 / 5, '16:9': 16 / 9, '9:16': 9 / 16 };

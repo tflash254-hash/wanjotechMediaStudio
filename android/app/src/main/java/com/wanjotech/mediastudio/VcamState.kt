@@ -65,6 +65,7 @@ class VcamState(context: Context) {
     var plainMode by mutableStateOf(false); private set
     var chromeIdentity by mutableStateOf(true); private set
     var boxLevel by mutableIntStateOf(1); private set
+    var selectedDeviceId by mutableStateOf<String?>(null); private set
 
     @Volatile
     var json: String = "{}"
@@ -98,6 +99,7 @@ class VcamState(context: Context) {
         showBox = prefs.getBoolean("showBox", true)
         pin = prefs.getBoolean("pin", false)
         plainMode = prefs.getBoolean("plainMode", false)
+        selectedDeviceId = prefs.getString("selectedDeviceId", null)
         chromeIdentity = prefs.getBoolean("chromeIdentity", true)
         publish()
     }
