@@ -225,8 +225,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Thread { CameraProfileStore.get(this) }.start()
-        ChromeBridge.warm(this)
-        HookController.init(this, state) {}
+        runCatching { ChromeBridge.warm(this) }
+        runCatching { HookController.init(this, state) {} }
         state = VcamState(this)
         holder = Holder(this, state) { onMicRequest(it) }
         setContent { WatecApp(state, holder) }
@@ -571,7 +571,12 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
                 Text(engineInfo(), color = if (engineMajor() in 1..109) Color(0xFFFFB454) else Color.LightGray, fontSize = 12.sp, maxLines = 2)
                 if (engineMajor() in 1..109) Text("This phone's browser engine is old, so modern sites (Facebook, TikTok, Instagram) show white pages. Update \"Android System WebView\" and \"Chrome\" in the Play Store.", color = Color(0xFFFFB454), fontSize = 12.sp)
                 val activeProfile = remember(state.selectedDeviceId) { DeviceCatalog.byId(context, state.selectedDeviceId) }
-                val meta = remember(state.selectedDeviceId) { MetadataBinder.resolve(context, activeProfile) }
+                val meta by produceState(
+                    MetaRows("device camera", android.os.Build.BRAND, android.os.Build.MODEL, "loading…", "—", false),
+                    state.selectedDeviceId
+                ) {
+                    value = withContext(Dispatchers.IO) { MetadataBinder.resolve(context, activeProfile) }
+                }
                 Text(
                     "${meta.badge} · ${meta.brand} ${meta.model}",
                     color = if (meta.isSpoofed) Color(0xFF8AB4F8) else Color.LightGray,

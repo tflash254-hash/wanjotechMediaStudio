@@ -71,7 +71,7 @@ object ForegroundWatcher {
                 val t = pkg ?: return
                 val cur = currentForeground(appCtx)
                 // If usage access is not granted, treat hooked app as active once launched
-                val fg = if (cur == null) true else (cur == t || cur == appCtx.packageName)
+                val fg = if (cur == null) true else (cur == t)
                 if (lastFg != fg) {
                     lastFg = fg
                     cb(fg)
@@ -119,7 +119,9 @@ object HookController {
         onChangeListener = onChange
         val saved = HookStore(ctx).hookedPackage
         if (!saved.isNullOrBlank()) {
-            hook(ctx, saved, launchApp = false)
+            ForegroundWatcher.watch(ctx.applicationContext, saved) { foreground ->
+                onForeground(ctx.applicationContext, foreground)
+            }
         }
     }
 
