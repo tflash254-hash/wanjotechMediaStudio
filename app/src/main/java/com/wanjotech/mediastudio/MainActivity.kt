@@ -728,9 +728,16 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
             )
         }
 
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { showDevices = true }, modifier = Modifier.weight(1f)) {
+                Text("Choose device: $activeDeviceLabel", fontSize = 12.sp, maxLines = 1)
+            }
+            OutlinedButton(onClick = { showHookApps = true }, modifier = Modifier.weight(1f)) {
+                Text(if (hookedPkg != null) "Connected (Hooked)" else "Connect to app", fontSize = 12.sp, maxLines = 1)
+            }
+        }
+
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = state.selectedDeviceId != null, onClick = { showDevices = true }, label = { Text("Device: $activeDeviceLabel") })
-            FilterChip(selected = hookedPkg != null, onClick = { showHookApps = true }, label = { Text(if (hookedPkg != null) "Hooked" else "Hook app") })
             FilterChip(selected = false, onClick = { pinShortcut(context, deviceTag()) }, label = { Text("Pin " + deviceTag()) })
             FilterChip(selected = state.mirror, onClick = { state.changeMirror(!state.mirror) }, label = { Text("Mirror") })
             FilterChip(selected = !state.fitCover, onClick = { state.changeFit(!state.fitCover) }, label = { Text("Whole image") })
@@ -756,9 +763,22 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
                 Spacer(Modifier.width(6.dp))
                 Text(if (state.enabled) "Stop camera" else "Start camera", fontSize = 15.sp)
             }
-            OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.weight(1f).height(52.dp)) {
-                Text(if (holder.browsed) "Return to browser" else "Open browser", fontSize = 15.sp)
+            Button(
+                onClick = {
+                    val url = holder.address.ifBlank { HOME_URL }
+                    ChromeBridge.open(context, android.net.Uri.parse(url))
+                },
+                modifier = Modifier.weight(1f).height(52.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8))
+            ) {
+                Icon(Icons.Default.Language, null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Open Chrome", fontSize = 15.sp)
             }
+        }
+
+        OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.fillMaxWidth().height(42.dp)) {
+            Text(if (holder.browsed) "Return to in-app virtual browser" else "Open in-app virtual browser", fontSize = 13.sp)
         }
     }
 }
@@ -842,6 +862,10 @@ fun BrowserScreen(holder: Holder, state: VcamState, active: Boolean, onClose: ()
                 keyboardActions = KeyboardActions(onGo = { navigate(web, text) })
             )
             IconButton(onClick = { web.reload() }) { Icon(Icons.Default.Refresh, "Refresh page", tint = Color.White) }
+            IconButton(onClick = {
+                val u = web.url ?: HOME_URL
+                ChromeBridge.open(web.context, android.net.Uri.parse(u))
+            }) { Icon(Icons.Default.Language, "Open in Chrome", tint = Color(0xFF8AB4F8)) }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.Language, "Sites", tint = Color.White) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
