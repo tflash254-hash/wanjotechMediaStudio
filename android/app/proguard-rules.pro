@@ -7,3 +7,6 @@
 -dontwarn **
 
 -keep class com.wanjotech.mediastudio.** { *; }
+
+-dontwarn de.robv.android.xposed.**
+-keep class com.wanjotech.mediastudio.xposed.** { *; }

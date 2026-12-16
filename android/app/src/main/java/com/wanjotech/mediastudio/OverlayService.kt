@@ -28,16 +28,19 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
 
 class OverlayService : Service() {
     private lateinit var wm: WindowManager
     private var root: LinearLayout? = null
     private var previewWeb: WebView? = null
     private val main = Handler(Looper.getMainLooper())
+    private var sizeLevel = 1 // 0=S, 1=M, 2=L
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate() {
         super.onCreate()
+        running = true
         val notif = buildNotification()
         runCatching {
             if (Build.VERSION.SDK_INT >= 34) {
@@ -57,26 +60,88 @@ class OverlayService : Service() {
         runCatching {
             wm = getSystemService(WindowManager::class.java)
             val state = HookController.activeState ?: VcamState(this).also { HookController.activeState = it }
+            val dp = resources.displayMetrics.density
+            fun px(d: Int) = (d * dp).toInt()
 
             val container = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(16, 12, 16, 12)
+                setPadding(px(8), px(6), px(8), px(8))
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#E611131A"))
-                    cornerRadius = 28f
-                    setStroke(2, Color.parseColor("#8060FF"))
+                    setColor(Color.parseColor("#EC191D2D"))
+                    cornerRadius = px(12).toFloat()
+                    setStroke(px(1), Color.parseColor("#8060FF"))
                 }
+            }
+
+            // Header row: Metadata + Size (S/M/L) + Close (Unhook)
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, px(4))
             }
 
             val dev = DeviceCatalog.byId(this, state.selectedDeviceId)
             val meta = MetadataBinder.resolve(this, dev)
             val metaView = TextView(this).apply {
-                text = "${meta.badge} · ${meta.brand} ${meta.model}\n${meta.cam} · IP ${meta.ip}"
+                text = "${meta.badge} · ${meta.model}\n${meta.cam}"
                 setTextColor(if (meta.isSpoofed) Color.parseColor("#8AB4F8") else Color.LTGRAY)
-                textSize = 11f
-                setPadding(4, 0, 4, 8)
+                textSize = 10f
+                maxLines = 2
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
-            container.addView(metaView)
+
+            fun smallBtn(label: String, bgHex: String, onClick: () -> Unit): Button = Button(this).apply {
+                text = label
+                textSize = 10f
+                isAllCaps = false
+                minWidth = 0
+                minimumWidth = 0
+                minHeight = 0
+                minimumHeight = 0
+                setTextColor(Color.WHITE)
+                setPadding(px(7), px(4), px(7), px(4))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(bgHex))
+                    cornerRadius = px(7).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(px(2), px(2), px(2), px(2)) }
+                setOnClickListener { onClick() }
+            }
+
+            val widths = intArrayOf(px(180), px(240), px(300))
+            val heights = intArrayOf(px(120), px(160), px(200))
+
+            var webViewRef: WebView? = null
+            val sizeBtn = smallBtn("M", "#262C44") {}
+            sizeBtn.setOnClickListener {
+                sizeLevel = (sizeLevel + 1) % 3
+                sizeBtn.text = arrayOf("S", "M", "L")[sizeLevel]
+                webViewRef?.layoutParams = LinearLayout.LayoutParams(widths[sizeLevel], heights[sizeLevel]).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                }
+            }
+            val closeBtn = smallBtn("✕", "#B3261E") {
+                HookController.unhook(this)
+                stopSelf()
+            }
+
+            header.addView(metaView)
+            header.addView(sizeBtn)
+            header.addView(closeBtn)
+            container.addView(header)
+
+            fun pushPreview() {
+                val cur = state.current
+                val js = if (cur == null) "preview.show(null)" else "preview.show(${state.itemJson(cur)})"
+                previewWeb?.evaluateJavascript(js, null)
+                previewWeb?.evaluateJavascript(
+                    "preview.options({mirror:${state.mirror},fit:'${if (state.fitCover) "cover" else "contain"}'})",
+                    null
+                )
+            }
 
             val webAdded = runCatching {
                 val web = WebView(this).apply {
@@ -84,9 +149,7 @@ class OverlayService : Service() {
                     settings.javaScriptEnabled = true
                     settings.mediaPlaybackRequiresUserGesture = false
                     settings.allowFileAccess = false
-                    addJavascriptInterface(PreviewBridge(state, { b -> main.post { b() } }, {
-                        state.current?.let { evaluateJavascript("preview.show(${state.itemJson(it)})", null) }
-                    }), "VcamNative")
+                    addJavascriptInterface(PreviewBridge(state, { b -> main.post { b() } }, { pushPreview() }), "VcamNative")
                     webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? =
                             if (req.url.host == "vcam.local") serveVcam(this@OverlayService, state, req, allowApp = true) else null
@@ -94,7 +157,10 @@ class OverlayService : Service() {
                     loadUrl("https://vcam.local/app/preview.html?compact=1")
                 }
                 previewWeb = web
-                container.addView(web, LinearLayout.LayoutParams(420, 260).apply { gravity = Gravity.CENTER_HORIZONTAL })
+                webViewRef = web
+                container.addView(web, LinearLayout.LayoutParams(widths[sizeLevel], heights[sizeLevel]).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                })
                 true
             }.getOrDefault(false)
 
@@ -102,51 +168,77 @@ class OverlayService : Service() {
                 container.addView(TextView(this).apply {
                     text = "Streaming virtual camera"
                     setTextColor(Color.WHITE)
-                    setPadding(8, 20, 8, 20)
+                    setPadding(px(8), px(16), px(8), px(16))
                 })
             }
 
-            val controls = LinearLayout(this).apply {
+            fun mutateEdit(fn: (JSONObject) -> Unit) {
+                val cur = state.current ?: return
+                val raw = state.editOf(cur.id)
+                val obj = runCatching { if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw) }.getOrDefault(JSONObject())
+                fn(obj)
+                state.setEdit(cur.id, obj.toString())
+                pushPreview()
+            }
+
+            // Row 1: Transform controls (matching in-app browser floating preview)
+            val row1 = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
-                setPadding(0, 8, 0, 0)
+                setPadding(0, px(4), 0, 0)
             }
+            row1.addView(smallBtn("↺90", "#262C44") {
+                mutateEdit { o -> o.put("rot", ((o.optInt("rot", 0) + 270) % 360)) }
+            })
+            row1.addView(smallBtn("↻90", "#262C44") {
+                mutateEdit { o -> o.put("rot", ((o.optInt("rot", 0) + 90) % 360)) }
+            })
+            row1.addView(smallBtn("Flip⇆", "#262C44") {
+                mutateEdit { o -> o.put("fx", !o.optBoolean("fx", false)) }
+            })
+            row1.addView(smallBtn("Flip⇅", "#262C44") {
+                mutateEdit { o -> o.put("fy", !o.optBoolean("fy", false)) }
+            })
+            row1.addView(smallBtn("Reset", "#8060FF") {
+                state.current?.let { state.setEdit(it.id, null); pushPreview() }
+            })
+            container.addView(row1)
 
-            fun ctrlBtn(label: String, bgHex: String, onClick: () -> Unit): Button = Button(this).apply {
-                text = label
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                setPadding(12, 4, 12, 4)
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor(bgHex))
-                    cornerRadius = 16f
-                }
-                setOnClickListener { onClick() }
+            // Row 2: Bottom playback & hook control panel
+            val row2 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(0, px(2), 0, 0)
             }
-
-            val toggleBtn = ctrlBtn(if (state.enabled) "Stop" else "Start", if (state.enabled) "#B3261E" else "#34D399") {}
+            val toggleBtn = smallBtn(
+                if (state.enabled) "Stop" else "Start",
+                if (state.enabled) "#B3261E" else "#34D399"
+            ) {}
             toggleBtn.setOnClickListener {
                 state.turnCamera(!state.enabled)
                 toggleBtn.text = if (state.enabled) "Stop" else "Start"
+                (toggleBtn.background as? GradientDrawable)?.setColor(
+                    Color.parseColor(if (state.enabled) "#B3261E" else "#34D399")
+                )
+            }
+            val mirrorBtn = smallBtn("Mirror", if (state.mirror) "#8060FF" else "#262C44") {}
+            mirrorBtn.setOnClickListener {
+                state.changeMirror(!state.mirror)
+                (mirrorBtn.background as? GradientDrawable)?.setColor(
+                    Color.parseColor(if (state.mirror) "#8060FF" else "#262C44")
+                )
+                pushPreview()
             }
 
-            controls.addView(ctrlBtn("Prev", "#262C44") {
-                state.step(-1)
-                state.current?.let { previewWeb?.evaluateJavascript("preview.show(${state.itemJson(it)})", null) }
-            })
-            controls.addView(ctrlBtn("Next", "#262C44") {
-                state.step(1)
-                state.current?.let { previewWeb?.evaluateJavascript("preview.show(${state.itemJson(it)})", null) }
-            })
-            controls.addView(ctrlBtn("Mirror", "#262C44") {
-                state.changeMirror(!state.mirror)
-                previewWeb?.evaluateJavascript("preview.options({mirror:${state.mirror},fit:'${if (state.fitCover) "cover" else "contain"}'})", null)
-            })
-            controls.addView(toggleBtn)
-            controls.addView(ctrlBtn("Unhook", "#B3261E") {
+            row2.addView(smallBtn("Prev", "#262C44") { state.step(-1); pushPreview() })
+            row2.addView(smallBtn("Next", "#262C44") { state.step(1); pushPreview() })
+            row2.addView(mirrorBtn)
+            row2.addView(toggleBtn)
+            row2.addView(smallBtn("Unhook", "#B3261E") {
                 HookController.unhook(this)
+                stopSelf()
             })
-            container.addView(controls)
+            container.addView(row2)
 
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -156,7 +248,7 @@ class OverlayService : Service() {
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                y = 120
+                y = px(48)
             }
 
             var dX = 0f; var dY = 0f; var startX = 0; var startY = 0
@@ -183,8 +275,9 @@ class OverlayService : Service() {
     override fun onDestroy() {
         runCatching { previewWeb?.destroy() }
         previewWeb = null
-        root?.let { r -> runCatching { wm.removeView(r) } }
+        root?.let { r -> runCatching { wm.removeViewImmediate(r) } }
         root = null
+        running = false
         super.onDestroy()
     }
 
@@ -209,6 +302,7 @@ class OverlayService : Service() {
     }
 
     companion object {
+        @Volatile var running = false
         fun start(ctx: Context) = runCatching {
             ContextCompat.startForegroundService(ctx, Intent(ctx, OverlayService::class.java))
         }

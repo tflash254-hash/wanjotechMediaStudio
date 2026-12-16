@@ -683,6 +683,8 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
                                     state.changeSelectedDevice(null)
                                     NetworkIdentity.clear()
                                     holder.applyIdentity(holder.browser)
+                                    val pj = DeviceCatalog.activeProfileJson(context, state.selectedDeviceId)
+                                    holder.browser.evaluateJavascript("window.__WJ_PROFILE=$pj;", null)
                                     showDevices = false
                                 }.padding(vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -702,6 +704,8 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
                                     state.changeSelectedDevice(dev.id)
                                     NetworkIdentity.apply(dev)
                                     holder.applyIdentity(holder.browser)
+                                    val pj = DeviceCatalog.activeProfileJson(context, state.selectedDeviceId)
+                                    holder.browser.evaluateJavascript("window.__WJ_PROFILE=$pj;", null)
                                     showDevices = false
                                 }.padding(vertical = 8.dp)
                             ) {
@@ -760,6 +764,10 @@ fun StudioScreen(holder: Holder, state: VcamState, onOpenBrowser: () -> Unit) {
                                                     val perm = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
                                                     runCatching { context.startActivity(perm) }
                                                 } else {
+                                                    if (!ForegroundWatcher.hasUsageAccess(context)) {
+                                                        runCatching { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+                                                    }
+                                                    runCatching { holder.browser.onPause() }
                                                     HookController.hook(context, app.pkg, launchApp = true)
                                                     hookedPkg = app.pkg
                                                     showHookApps = false

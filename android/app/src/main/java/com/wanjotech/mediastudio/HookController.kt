@@ -13,10 +13,23 @@ import java.util.concurrent.Executors
 
 enum class CamMode { IDLE, LOCAL, STREAMING }
 
-/**
- * Coordinates virtual camera availability without holding the phone's physical camera sensor,
- * preventing "camera is being used by another app" conflicts when a hooked app opens.
- */
+object OverlayGate {
+    private val home = mutableSetOf<String>()
+
+    fun init(ctx: Context) {
+        home.clear()
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        @Suppress("DEPRECATION")
+        ctx.packageManager.queryIntentActivities(i, 0).forEach {
+            it.activityInfo?.packageName?.let { p -> home += p }
+        }
+    }
+
+    /** true only when the hooked app itself is the resumed activity (never launcher/home) */
+    fun shouldShow(resumed: String?, hooked: String?): Boolean =
+        resumed != null && resumed == hooked && resumed !in home
+}
+
 class CameraArbiter(private val ctx: Context) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -25,7 +38,6 @@ class CameraArbiter(private val ctx: Context) {
     fun acquire(onReady: () -> Unit, onFail: (Throwable) -> Unit) {
         io.execute {
             try {
-                // Ensure any previous release settles before advertising virtual stream readiness
                 if (attempt > 0) Thread.sleep(150L * attempt)
                 VirtualCameraProvider.publishReady(true)
                 attempt = 0
@@ -49,9 +61,7 @@ class CameraArbiter(private val ctx: Context) {
 }
 
 object ForegroundWatcher {
-    private var pkg: String? = null
     private var handler: Handler? = null
-    private var lastFg: Boolean? = null
 
     fun hasUsageAccess(ctx: Context): Boolean {
         val appOps = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
@@ -60,23 +70,29 @@ object ForegroundWatcher {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    fun watch(ctx: Context, target: String, cb: (Boolean) -> Unit) {
+    fun watch(ctx: Context) {
         stop()
-        pkg = target
         val appCtx = ctx.applicationContext
+        val store = HookStore(appCtx)
+        OverlayGate.init(appCtx)
         val h = Handler(Looper.getMainLooper())
         handler = h
         val tick = object : Runnable {
             override fun run() {
-                val t = pkg ?: return
-                val cur = currentForeground(appCtx)
-                // If usage access is not granted, treat hooked app as active once launched
-                val fg = if (cur == null) true else (cur == t)
-                if (lastFg != fg) {
-                    lastFg = fg
-                    cb(fg)
+                val hooked = store.hookedPackage
+                if (hooked == null) {
+                    if (OverlayService.running) OverlayService.stop(appCtx)
+                    return
                 }
-                h.postDelayed(this, 450L)
+                val resumed = currentForeground(appCtx)
+                val show = if (resumed == null) false else OverlayGate.shouldShow(resumed, hooked)
+                if (show && !OverlayService.running && Settings.canDrawOverlays(appCtx)) {
+                    OverlayService.start(appCtx)
+                }
+                if (!show && OverlayService.running) {
+                    OverlayService.stop(appCtx)
+                }
+                h.postDelayed(this, 300L)
             }
         }
         h.post(tick)
@@ -85,11 +101,9 @@ object ForegroundWatcher {
     fun stop() {
         handler?.removeCallbacksAndMessages(null)
         handler = null
-        pkg = null
-        lastFg = null
     }
 
-    private fun currentForeground(ctx: Context): String? {
+    fun currentForeground(ctx: Context): String? {
         if (!hasUsageAccess(ctx)) return null
         val usm = ctx.getSystemService(UsageStatsManager::class.java) ?: return null
         val end = System.currentTimeMillis()
@@ -117,59 +131,44 @@ object HookController {
         activeState = state
         if (arbiter == null) arbiter = CameraArbiter(ctx.applicationContext)
         onChangeListener = onChange
+        OverlayGate.init(ctx.applicationContext)
         val saved = HookStore(ctx).hookedPackage
+        VirtualCameraProvider.publishTarget(saved)
         if (!saved.isNullOrBlank()) {
-            ForegroundWatcher.watch(ctx.applicationContext, saved) { foreground ->
-                onForeground(ctx.applicationContext, foreground)
-            }
+            ForegroundWatcher.watch(ctx.applicationContext)
         }
     }
 
     fun hook(ctx: Context, pkg: String, launchApp: Boolean = true) {
         val appCtx = ctx.applicationContext
         HookStore(appCtx).hookedPackage = pkg
+        // 1. Drop any local hold BEFORE launching target
+        arbiter?.release()
         VirtualCameraProvider.publishReady(false)
-        ForegroundWatcher.watch(appCtx, pkg) { foreground ->
-            onForeground(appCtx, foreground)
-        }
-        if (Settings.canDrawOverlays(appCtx)) {
-            onForeground(appCtx, true)
-        }
+        OverlayService.stop(appCtx)
+        // 2. Publish target so the LSPosed module arms inside target process
+        VirtualCameraProvider.publishTarget(pkg)
+        VirtualCameraProvider.publishReady(true)
+        // 3. Watch foreground so overlay shows ONLY while hooked app is on screen
+        ForegroundWatcher.watch(appCtx)
+        // 4. Launch target app
         if (launchApp) {
             appCtx.packageManager.getLaunchIntentForPackage(pkg)?.let { intent ->
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 runCatching { appCtx.startActivity(intent) }
             }
         }
+        setMode(CamMode.STREAMING)
     }
 
     fun unhook(ctx: Context) {
         val appCtx = ctx.applicationContext
         HookStore(appCtx).hookedPackage = null
+        VirtualCameraProvider.publishTarget(null)
         ForegroundWatcher.stop()
         arbiter?.release()
         OverlayService.stop(appCtx)
         setMode(CamMode.IDLE)
-    }
-
-    private fun onForeground(ctx: Context, foreground: Boolean) {
-        val arb = arbiter ?: CameraArbiter(ctx).also { arbiter = it }
-        when {
-            foreground && mode != CamMode.STREAMING -> {
-                arb.acquire(
-                    onReady = {
-                        setMode(CamMode.STREAMING)
-                        if (Settings.canDrawOverlays(ctx)) OverlayService.start(ctx)
-                    },
-                    onFail = { setMode(CamMode.IDLE) }
-                )
-            }
-            !foreground && mode == CamMode.STREAMING -> {
-                arb.release()
-                OverlayService.stop(ctx)
-                setMode(CamMode.IDLE)
-            }
-        }
     }
 
     fun localCameraNeeded(): Boolean = mode != CamMode.STREAMING
