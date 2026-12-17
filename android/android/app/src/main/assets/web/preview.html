@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+:root{--bg:#0b0d18;--panel:#191d2d;--line:#2a3045;--text:#e8eaf0;--muted:#8b93a7;--accent:#8060ff}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:14px system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+body{padding:2px 2px 12px}
+#screen{position:relative;width:100%;aspect-ratio:16/9;background:#000;border:1px solid var(--line);border-radius:14px;overflow:hidden;touch-action:none;user-select:none}
+#screen canvas{width:100%;height:100%;display:block}
+#screen.mirror canvas{transform:scaleX(-1)}
+#empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);text-align:center;padding:16px}
+.hint{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin:8px 2px 6px}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+button{font:inherit;font-size:13px;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+button:active{background:#262c44}button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.off{opacity:.45;pointer-events:none}
+label.sl{display:flex;align-items:center;gap:10px;margin-top:12px}
+label.sl input{flex:1;accent-color:var(--accent)}label.sl span{min-width:44px;text-align:right;color:var(--muted)}
+body.compact{padding:0;overflow:hidden}
+body.compact #adjust{display:none}
+body.compact #screen{border:0;border-radius:0;aspect-ratio:auto;height:100vh}
+#mini{display:none}
+body.compact #mini{display:flex;position:absolute;bottom:4px;left:4px;gap:4px;z-index:2}
+body.compact #mini button{padding:4px 9px;font-size:13px;background:rgba(0,0,0,.6);border-radius:8px}
+#ratios.locked button{opacity:.4;pointer-events:none}
+</style></head><body>
+<div id="screen"><canvas id="cv"></canvas><div id="empty">Load photos or videos to get started</div>
+  <div id="mini"><button id="mL">&#8634;</button><button id="mR">&#8635;</button><button id="mReset">Reset</button></div></div>
+<div id="adjust" class="off">
+  <div class="hint"><span>Drag to move &middot; pinch to resize</span><span id="info"></span></div>
+  <div class="row">
+    <button id="rotL">&#8634; 90&deg;</button><button id="rotR">&#8635; 90&deg;</button>
+    <button id="flipH">&#8596; Flip</button><button id="flipV">&#8597; Flip</button><button id="reset">Reset</button>
+  </div>
+  <label class="sl">Size <input id="size" type="range" min="100" max="400" value="100"><span id="sizeV">100%</span></label>
+  <label class="sl">Rotate <input id="angle" type="range" min="-45" max="45" step="0.5" value="0"><span id="angleV">0&deg;</span></label>
+  <div class="row" id="ratios">
+    <button data-r="free">Original</button><button data-r="1:1">1:1</button><button data-r="3:4">3:4</button>
+    <button data-r="4:3">4:3</button><button data-r="4:5">4:5</button><button data-r="16:9">16:9</button><button data-r="9:16">9:16</button>
+  </div>
+</div>
+<script src="vcam-math.js"></script>
+<script src="preview.js"></script>
+</body></html>
